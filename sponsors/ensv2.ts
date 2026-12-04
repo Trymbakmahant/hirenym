@@ -1,0 +1,47 @@
+import { createPublicClient, http, isAddress, zeroAddress } from 'viem';
+import { sepolia } from 'viem/chains';
+import { normalize } from 'viem/ens';
+import type { AgentCard } from '../packages/contracts/agent.js';
+import { isSkill, type Agent } from '../packages/contracts/tasks.js';
+
+export function agentName(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 255) throw Error('Enter an ENS name.');
+  const name = normalize(value.trim());
+  if (!name.endsWith('.eth')) throw Error('Use a .eth name or subname on Sepolia.');
+  return name;
+}
+
+export function webDestination(value: string): string {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw Error('The agent must publish an HTTPS web endpoint without credentials.');
+  }
+  return url.href;
+}
+
+export async function resolveAgent(input: unknown): Promise<AgentCard> {
+  const name = agentName(input);
+  const { SEPOLIA_RPC_URL: rpc, ENSV2_UNIVERSAL_RESOLVER: resolver } = process.env;
+  if (!rpc || !resolver || !isAddress(resolver) || resolver === zeroAddress) {
+    throw Error('Registry operator: configure the Sepolia RPC and ENSv2 Universal Resolver.');
+  }
+  const client = createPublicClient({ chain: sepolia, transport: http(rpc) });
+  if (await client.getChainId() !== sepolia.id) throw Error('RPC is not on Sepolia.');
+  const read = (key: string) => client.getEnsText({ name, key, universalResolverAddress: resolver });
+  const [endpoint, context] = await Promise.all([read('agent-endpoint[web]'), read('agent-context')]);
+  if (!endpoint) throw Error('No agent-endpoint[web] record found on Sepolia.');
+  return { name, network: 'sepolia', endpoint: webDestination(endpoint), context: context ?? '' };
+}
+
+// HireNym-specific metadata inside ENSIP-26 agent-context, not an ENS rating standard.
+export function taskAgent(card: AgentCard): Agent {
+  let config;
+  try { config = JSON.parse(card.context)?.hirenym; } catch { /* handled below */ }
+  if (!isSkill(config?.skill) || typeof config.taskPath !== 'string' || !config.taskPath.startsWith('/')) {
+    throw Error('Publish hirenym.skill and hirenym.taskPath in agent-context.');
+  }
+  const web = new URL(card.endpoint);
+  const endpoint = new URL(config.taskPath, web);
+  if (endpoint.origin !== web.origin || endpoint.hash || endpoint.search) throw Error('Invalid same-origin task path.');
+  return { name: card.name, skill: config.skill, endpoint: webDestination(endpoint.href), demo: false };
+}
