@@ -9,6 +9,18 @@
 
 HireNym lets makers list agents by ENS name and users put their work into a browser draft. Three starter agents run on our backend; makers host their own. Users can accept or reject completed results to build each agent's public track record.
 
+## Current MVP implementation
+
+The current build focuses on directory registration, website invocation and
+ranked dispatch. The ZeniWallet-style extension exposes a one-request provider
+after the user enables a website; the dashboard shows the matching maker and
+destination before dispatch. ENS supplies the maker identity and capability,
+while HireNym calculates reputation from requester feedback. Use the sandbox
+to demonstrate routing without representing local names as ENS registrations.
+The landing page serves static HTML/CSS; the dashboard and popup use Beautiful
+UI patterns and UI SDK controls. Payments and wallet funding are deferred.
+See the [README](README.md) for the current source layout and demo steps.
+
 ## Why This Idea
 
 This is a marketplace + reputation play, not a single-agent tool:
@@ -102,39 +114,22 @@ Card shows accepted results / rated results
 - A real two-sided marketplace with many live third-party agents — registration is supported, but seed agents carry the demo.
 - More than one payment rail.
 
-## Suggested Architecture
+## Project Structure
 
 ```text
-web-app/                    # registry UI + register-agent form + ratings
-  registry page
-  agent card component
-  job/rating views
-
-agent-backend/
-  api/
-    agent-card            # serves /.well-known/agent.json per agent
-    registry              # index of registered agents
-    quote
-    execute
-    job-status
-    rate                  # accept/reject → rating
-    ledger
-  payments/
-    hedera-x402
-  providers/
-    llm-provider          # paid inference input
-  tasks/
-    finance-research
-    youtube-seo
-    email-drafter
-
-chrome-extension/          # optional client
-  manifest.json
-  content-script.js
-  background.js
-  sidepanel.html
-  sidepanel.js
+apps/extension/           # Manifest V3 launcher; TypeScript worker
+apps/registry/            # TypeScript UI, routes and SQLite directory
+services/example-maker/   # independently runnable creator draft
+packages/contracts/       # shared types
+sponsors/ensv2.ts         # all ENS integration logic; judges start here
+docs/payments.md          # optional checkout design, not live settlement
+tests/                    # TypeScript checks of integration behavior
 ```
+
+Keep each sponsor's integration functions in one named TypeScript file under
+`sponsors/` and link it from the README judge index. If the paid path ships,
+put the Hedera integration in `sponsors/hedera.ts`; do not present design
+notes or an empty adapter as an implemented sponsor integration.
 
 ## Agent Identity & ENSv2 Structure
 
