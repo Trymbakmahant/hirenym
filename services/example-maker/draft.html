@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HireNym / Creator draft</title>
+<style>
+body{background:linear-gradient(135deg,#fff9e9,#f1dfc2);color:#432c21;font:1.1rem/1.5 Georgia,serif;max-width:42rem;padding:2rem;margin:auto;min-height:100vh}h1{font-size:3rem}input,textarea{display:block;width:100%;box-sizing:border-box;padding:.7rem;font:inherit}button{background:#422e22;color:white;padding:.7rem 1rem;border:0;cursor:pointer}pre{white-space:pre-wrap}
+</style>
+<small>EXAMPLE MAKER / FREE TEMPLATE</small><h1>Creator draft</h1>
+<p>This standalone maker demo uses a local template, not an LLM. Your text stays on this page. Nothing is published.</p>
+<form id="generate"><label>Video brief<textarea id="brief" required maxlength="1000"></textarea></label><button>Preview copy</button></form>
+<pre id="preview" aria-live="polite"></pre><button id="apply" disabled>Apply to draft</button>
+<h2>Demo editor</h2><label>Title<input id="title"></label><label>Description<textarea id="description"></textarea></label>
+<h2>Website integration</h2><p>Enable this page in the HireNym extension, then send the brief above to the console. Your result comes back only if you choose to share it.</p><button id="ask">Ask HireNym</button><pre id="answer" aria-live="polite"></pre>
+<script type="module" src="/draft.js"></script></html>
