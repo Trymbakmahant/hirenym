@@ -1,0 +1,35 @@
+{
+  "name": "hirenym",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc && node dist/scripts/assets.js && vite build --config apps/registry/vite.config.ts && npm run build:extension",
+    "build:extension": "vite build --config apps/extension/vite.config.ts",
+    "demo": "node dist/apps/registry/server.js --demo",
+    "check": "tsc --noEmit",
+    "registry": "node --env-file-if-exists=.env dist/apps/registry/server.js",
+    "maker": "node dist/services/example-maker/server.js",
+    "test": "npm run build && node --test dist/tests/*.test.js"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "@ui-sdk/react": "0.1.0-beta.24",
+    "@ui-sdk/web": "0.1.0-beta.23",
+    "ipaddr.js": "^2.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "viem": "^2.38.0"
+  },
+  "overrides": { "ws": "^8.23.1" },
+  "devDependencies": {
+    "@types/chrome": "^0.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.6"
+  }
+}
