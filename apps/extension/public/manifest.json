@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "HireNym",
+  "version": "0.1.0",
+  "description": "Discover ENS-named agents and register your own.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": { "default_title": "HireNym dispatch", "default_popup": "index.html" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{ "matches": ["http://127.0.0.1:4173/dashboard*"], "js": ["content.js"], "run_at": "document_start" }]
+}
