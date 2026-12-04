@@ -1,5 +1,7 @@
 import type { FieldFill, PageContext } from './page.js';
-export const skills = ['email', 'video', 'research'] as const;
+import type { ImageArtifact } from './image.js';
+export const templateSkills = ['email', 'video', 'research'] as const;
+export const skills = [...templateSkills, 'form', 'notes', 'thumbnail'] as const;
 export type Skill = typeof skills[number];
 export function isSkill(value: unknown): value is Skill {
   return skills.some(skill => skill === value);
@@ -12,18 +14,23 @@ export interface Listing extends Agent {
 }
 export interface Snapshot {
   demo: boolean; agents: Listing[];
+  localAgents?: boolean;
 }
 export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number }
 export interface TaskResult {
   result: string;
   fields?: Record<string, string>;
   fills?: FieldFill[];
+  image?: ImageArtifact;
 }
 export interface ExtensionRun extends TaskResult {
   id: string; name: string; skill: Skill; accepted: number; rejected: number; score: number;
 }
 
 export function classify(text: string, page?: PageContext): Skill {
+  if (/\b(summari[sz]e|summary|short notes|page notes|take notes|key points)\b/i.test(text)) return 'notes';
+  if (/\b(generate|draw|create|design|make)\b.*\b(image|thumbnail|picture|artwork)\b/i.test(text)) return 'thumbnail';
+  if (/\b(fill|complete)\b.*\b(form|fields)\b/i.test(text)) return 'form';
   if (/\b(email|mail|inbox|reply|letter)\b/i.test(text)) return 'email';
   if (/\b(video|youtube|thumbnail|channel|vlog)\b/i.test(text)) return 'video';
   if (/\b(research|investigate|sources|compare)\b/i.test(text)) return 'research';
@@ -34,6 +41,10 @@ export function classify(text: string, page?: PageContext): Skill {
       || (page.fields.some(field => field.role === 'title') && page.fields.some(field => field.role === 'description'))) return 'video';
   }
   return 'research';
+}
+
+export function localSkill(skill: Skill): Skill {
+  return skill === 'research' ? 'notes' : skill === 'email' || skill === 'video' ? 'form' : skill;
 }
 export function selectAgent(agents: Listing[], skill: Skill): Listing | undefined {
   // One prior accept and reject keeps a single vote from dominating the directory.

@@ -16,6 +16,7 @@ export interface PageContext {
   description: string;
   headings: string[];
   fields: PageField[];
+  content?: string;
 }
 export interface FieldFill { fieldId: string; value: string }
 
@@ -66,7 +67,8 @@ export function parsePageContext(value: unknown): PageContext | undefined {
   });
   return {
     version: 1, origin: origin.origin, title: text(page.title, 160),
-    description: text(page.description, 240), headings: page.headings.map(value => text(value, 120)), fields
+    description: text(page.description, 240), headings: page.headings.map(value => text(value, 120)), fields,
+    ...(page.content === undefined ? {} : { content: text(page.content, 12000) })
   };
 }
 export function validateFills(value: unknown, page: PageContext): FieldFill[] {
