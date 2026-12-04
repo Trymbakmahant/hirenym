@@ -2,6 +2,18 @@ const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElem
 const brief = el<HTMLTextAreaElement>('brief');
 const apply = el<HTMLButtonElement>('apply');
 let draft: { title: string; description: string } | undefined;
+let thumbnailUrl: string | undefined;
+el<HTMLInputElement>('thumbnail').onchange = () => {
+  if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
+  thumbnailUrl = undefined;
+  const file = el<HTMLInputElement>('thumbnail').files?.[0];
+  const image = el<HTMLImageElement>('thumbnail-preview');
+  image.hidden = true; image.removeAttribute('src');
+  if (!file) { el('thumbnail-status').textContent = 'No thumbnail selected.'; return; }
+  thumbnailUrl = URL.createObjectURL(file);
+  image.src = thumbnailUrl; image.hidden = false;
+  el('thumbnail-status').textContent = `${file.name} selected. Local preview only.`;
+};
 
 el('generate').onsubmit = event => {
   event.preventDefault();

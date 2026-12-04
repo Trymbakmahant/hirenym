@@ -10,5 +10,8 @@ body{background:linear-gradient(135deg,#fff9e9,#f1dfc2);color:#432c21;font:1.1re
 <form id="generate"><label>Video brief<textarea id="brief" required maxlength="1000"></textarea></label><button>Preview copy</button></form>
 <pre id="preview" aria-live="polite"></pre><button id="apply" disabled>Apply to draft</button>
 <h2>Demo editor</h2><label>Title<input id="title" maxlength="100" aria-describedby="title-help"></label><small id="title-help">A clear video headline, up to 100 characters.</small><label>Description<textarea id="description" maxlength="5000" aria-describedby="description-help"></textarea></label><small id="description-help">Explain what viewers will learn.</small>
+<h2>Thumbnail</h2><label>Video thumbnail<input id="thumbnail" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<p>This demo previews the selected file locally. It does not upload or publish it.</p>
+<img id="thumbnail-preview" alt="Selected video thumbnail" hidden style="max-width:100%;max-height:240px"><p id="thumbnail-status" role="status">No thumbnail selected.</p>
 <h2>Website integration</h2><p>Press <b>⌘⇧Y</b> to open HireNym. It detects this page’s fields and asks the best-ranked agent for matching copy. Review the proposed changes, then <b>Apply to page</b> fills them together.</p><button id="ask">Ask HireNym</button><pre id="answer" aria-live="polite"></pre>
 <script type="module" src="/draft.js"></script></html>
