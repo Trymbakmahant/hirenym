@@ -1,3 +1,4 @@
+import type { FieldFill, PageContext } from './page.js';
 export const skills = ['email', 'video', 'research'] as const;
 export type Skill = typeof skills[number];
 export function isSkill(value: unknown): value is Skill {
@@ -13,10 +14,25 @@ export interface Snapshot {
   demo: boolean; agents: Listing[];
 }
 export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number }
+export interface TaskResult {
+  result: string;
+  fields?: Record<string, string>;
+  fills?: FieldFill[];
+}
+export interface ExtensionRun extends TaskResult {
+  id: string; name: string; skill: Skill; accepted: number; rejected: number; score: number;
+}
 
-export function classify(text: string): Skill {
+export function classify(text: string, page?: PageContext): Skill {
   if (/\b(email|mail|inbox|reply|letter)\b/i.test(text)) return 'email';
   if (/\b(video|youtube|thumbnail|channel|vlog)\b/i.test(text)) return 'video';
+  if (/\b(research|investigate|sources|compare)\b/i.test(text)) return 'research';
+  if (page) {
+    const context = [page.title, page.description, ...page.headings].join(' ');
+    if (page.fields.some(field => field.role === 'subject') || /\b(email|inbox|compose)\b/i.test(context)) return 'email';
+    if (/\b(video|youtube|vlog)\b/i.test(context)
+      || (page.fields.some(field => field.role === 'title') && page.fields.some(field => field.role === 'description'))) return 'video';
+  }
   return 'research';
 }
 export function selectAgent(agents: Listing[], skill: Skill): Listing | undefined {

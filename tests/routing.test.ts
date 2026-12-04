@@ -5,6 +5,7 @@ import { Directory } from '../apps/registry/directory.js';
 import { publicIP } from '../apps/registry/dispatch.js';
 import { classify, selectAgent } from '../packages/contracts/tasks.js';
 import { taskAgent } from '../sponsors/ensv2.js';
+import { legacyFills, parsePageContext, validateFills, type PageContext } from '../packages/contracts/page.js';
 
 test('only completed requester votes affect ranking; personal pause does not change another workspace', () => {
   const db = new DatabaseSync(':memory:');
@@ -28,4 +29,44 @@ test('task metadata cannot silently override the published web origin', () => {
   assert.equal(taskAgent({...card,context:context('/task')}).endpoint, 'https://maker.example/task');
   assert.throws(() => taskAgent({...card,context:context('//other.example/task')}));
   for (const ip of ['127.0.0.1','10.1.2.3','169.254.169.254','::1','::ffff:127.0.0.1']) assert.equal(publicIP(ip),false);
+});
+
+const page: PageContext = {
+  version: 1, origin: 'https://studio.example', title: 'Creator draft', description: '', headings: [],
+  fields: [
+    { id: 'f_head', label: 'Headline', description: '', kind: 'text', role: 'title', required: true, maxLength: 40 },
+    { id: 'f_copy', label: 'Summary', description: 'Describe the video', kind: 'textarea', role: 'description', required: true },
+    { id: 'f_category', label: 'Category', description: '', kind: 'select', role: 'other', required: false,
+      options: [{ label: 'Tutorial', value: 'tutorial' }] }
+  ]
+};
+test('page metadata informs ambiguous routing, while an explicit task wins', () => {
+  assert.equal(classify('write a description', page), 'video');
+  assert.equal(classify('research ENS', page), 'research');
+  assert.equal(classify('draft an email', page), 'email');
+});
+test('page context is bounded and strips values and arbitrary page properties', () => {
+  assert.deepEqual(parsePageContext({ ...page, html: '<input>', cookies: 'private',
+    fields: page.fields.map(field => ({ ...field, value: 'private draft', selector: '#account' })) }), page);
+  assert.throws(() => parsePageContext({ ...page, origin: 'https://studio.example/?token=private' }));
+  assert.throws(() => parsePageContext({ ...page, fields: [page.fields[0], page.fields[0]] }));
+  assert.throws(() => parsePageContext({ ...page, fields: Array(13).fill(page.fields[0]) }));
+  assert.throws(() => parsePageContext({ ...page, fields: [{ ...page.fields[0], kind: 'password' }] }));
+});
+test('agent changes are limited to the requested fields, lengths, and selection options', () => {
+  const changes = [{ fieldId: 'f_head', value: 'ENS explained' }, { fieldId: 'f_category', value: 'tutorial' }];
+  assert.deepEqual(validateFills(changes, page), changes);
+  assert.throws(() => validateFills([{ fieldId: '#password', value: 'changed' }], page));
+  assert.throws(() => validateFills([changes[0], changes[0]], page));
+  assert.throws(() => validateFills([{ fieldId: 'f_head', value: 'x'.repeat(41) }], page));
+  assert.throws(() => validateFills([{ fieldId: 'f_category', value: 'unknown' }], page));
+  assert.throws(() => validateFills([{ fieldId: 'f_head', value: { html: '<script>' } }], page));
+});
+test('legacy output maps only to unambiguous detected fields', () => {
+  assert.deepEqual(legacyFills('Plain text', undefined, page), [{ fieldId: 'f_copy', value: 'Plain text' }]);
+  assert.deepEqual(legacyFills('Summary', { title: 'Title', description: 'Description' }, page),
+    [{ fieldId: 'f_head', value: 'Title' }, { fieldId: 'f_copy', value: 'Description' }]);
+  assert.deepEqual(legacyFills('Ambiguous text', undefined, { ...page, fields: [
+    page.fields[1], { ...page.fields[1], id: 'f_second' }
+  ] }), []);
 });
