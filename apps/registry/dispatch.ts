@@ -1,13 +1,14 @@
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import ipaddr from 'ipaddr.js';
-import type { Agent } from '../../packages/contracts/tasks.js';
+import type { Agent, TaskResult } from '../../packages/contracts/tasks.js';
+import { legacyFills, validateFills, type PageContext } from '../../packages/contracts/page.js';
 
 export function publicIP(address: string) {
   return ipaddr.process(address).range() === 'unicast';
 }
-export async function dispatch(agent: Agent, task: string): Promise<string> {
-  const payload = JSON.stringify({ task, skill: agent.skill });
+export async function dispatch(agent: Agent, task: string, page?: PageContext): Promise<TaskResult> {
+  const payload = JSON.stringify({ task, skill: agent.skill, page });
   let raw: string;
   if (agent.demo) {
     // This origin is selected by our server, never from ENS or request input.
@@ -43,7 +44,17 @@ export async function dispatch(agent: Agent, task: string): Promise<string> {
       req.end(payload);
     });
   }
-  const result = JSON.parse(raw)?.result;
-  if (typeof result !== 'string' || !result.trim() || result.length > 16000) throw Error('Invalid maker result.');
-  return result;
+  const parsed = JSON.parse(raw);
+  const result = typeof parsed?.result === 'string' ? parsed.result : typeof parsed?.text === 'string' ? parsed.text : '';
+  if (!result.trim() || result.length > 16000) throw Error('Invalid maker result.');
+  const fields: Record<string, string> = {};
+  if (parsed?.fields && typeof parsed.fields === 'object') {
+    for (const [key, value] of Object.entries(parsed.fields)) {
+      if (['title', 'description', 'subject', 'body'].includes(key) && typeof value === 'string' && value.length <= 8000) {
+        fields[key] = value;
+      }
+    }
+  }
+  return { result, fields: Object.keys(fields).length ? fields : undefined,
+    fills: page ? (parsed.fills === undefined ? legacyFills(result, fields, page) : validateFills(parsed.fills, page)) : undefined };
 }

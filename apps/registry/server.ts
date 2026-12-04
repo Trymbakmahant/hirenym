@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { classify, isSkill, selectAgent } from '../../packages/contracts/tasks.js';
+import { parsePageContext } from '../../packages/contracts/page.js';
 import { resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
 import { dispatch } from './dispatch.js';
@@ -21,12 +22,16 @@ const live = async (name: unknown) => taskAgent(await resolveAgent(name));
 
 createServer(async (req, res) => {
   function reply(status: number, body: unknown) {
-    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+    if (urlPath?.startsWith('/api/ext/')) headers['Access-Control-Allow-Origin'] = '*';
+    res.writeHead(status, headers);
     res.end(JSON.stringify(body));
   }
+  let urlPath: string | undefined;
   try {
     if (req.headers.host !== origin.host) return reply(403, { error: 'Unexpected host.' });
     const path = new URL(req.url || '/', origin).pathname;
+    urlPath = path;
     const asset = assets.get(path);
     if (req.method === 'GET' && asset) {
       res.writeHead(200, { 'Content-Type': `${asset.type}; charset=utf-8`,
@@ -38,16 +43,22 @@ createServer(async (req, res) => {
       owner = randomUUID();
       res.setHeader('Set-Cookie', `hn=${owner}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${origin.protocol === 'https:' ? '; Secure' : ''}`);
     }
+    const ext = path.startsWith('/api/ext/');
+    if (req.method === 'OPTIONS' && ext) {
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type' });
+      return res.end();
+    }
     if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, agents: directory.list(owner) });
     if (req.method !== 'POST' || !path.startsWith('/api/')) return reply(404, { error: 'Not found.' });
-    if (req.headers.origin !== origin.origin || req.headers['content-type'] !== 'application/json') {
+    if (req.headers['content-type'] !== 'application/json' || (!ext && req.headers.origin !== origin.origin)) {
       return reply(403, { error: 'Use the HireNym dashboard.' });
     }
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 24576) return reply(413, { error: 'Request too large.' });
+      if (size > 65536) return reply(413, { error: 'Request too large.' });
       chunks.push(chunk);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -70,6 +81,32 @@ createServer(async (req, res) => {
       }
       return reply(200, { ok: true });
     }
+    if (path === '/api/ext/rate') {
+      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !directory.rate(owner, body.id, body.verdict)) {
+        return reply(409, { error: 'Feedback not available for this job.' });
+      }
+      return reply(200, { ok: true });
+    }
+    if (['/api/ext/route', '/api/ext/run'].includes(path)) {
+      if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
+      const page = parsePageContext(body.page);
+      const skill = body.skill === 'auto' || body.skill === undefined ? classify(body.task, page) : body.skill;
+      if (!isSkill(skill)) return reply(400, { error: 'Unknown capability.' });
+      const best = selectAgent(list, skill);
+      if (!best) return reply(404, { error: `No enabled ${skill} agent.` });
+      const current = best.demo ? best : await live(best.name);
+      directory.save(current);
+      if (current.skill !== skill) return reply(409, { error: 'Maker capability changed. Preview again.' });
+      const score = (best.accepted + 1) / (best.accepted + best.rejected + 2);
+      if (path === '/api/ext/route') {
+        return reply(200, { name: current.name, endpoint: current.endpoint, skill, accepted: best.accepted, rejected: best.rejected, score });
+      }
+      if (body.name !== current.name || body.endpoint !== current.endpoint) {
+        return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
+      }
+      const output = await dispatch(current, body.task, page);
+      return reply(200, { ...output, id: directory.record(owner, current.name), name: current.name, skill, accepted: best.accepted, rejected: best.rejected, score });
+    }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
     const skill = body.skill === 'auto' ? classify(body.task) : body.skill;
@@ -83,8 +120,8 @@ createServer(async (req, res) => {
     if (body.name !== current.name || body.endpoint !== current.endpoint) {
       return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
     }
-    const result = await dispatch(current, body.task);
-    return reply(200, { result, id: directory.record(owner, current.name) });
+    const output = await dispatch(current, body.task);
+    return reply(200, { result: output.result, id: directory.record(owner, current.name) });
   } catch (e) {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });
