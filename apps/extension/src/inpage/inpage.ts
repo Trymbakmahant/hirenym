@@ -13,7 +13,7 @@
         stop();
         if (e.data.payload) resolve(e.data.payload); else reject(Error(e.data.error || 'Request declined.'));
       };
-      const timer = setTimeout(() => { stop(); reject(Error('Request expired.')); }, 120000);
+      const timer = setTimeout(() => { stop(); reject(Error('Request expired.')); }, 240000);
       window.addEventListener('message', receive);
       window.postMessage({ type: 'hn:request', id, task }, location.origin);
     });

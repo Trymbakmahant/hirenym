@@ -1,5 +1,6 @@
-import type { ExtensionRun } from '../../../../packages/contracts/tasks.js';
+import { classify, type ExtensionRun } from '../../../../packages/contracts/tasks.js';
 import { validateFills } from '../../../../packages/contracts/page.js';
+import { parseImageArtifact } from '../../../../packages/contracts/image.js';
 import type { PageSnapshot } from './page-fields.js';
 import type { ThumbnailTarget } from './tools/thumbnail.js';
 import { browserTools } from './tools.js';
@@ -35,7 +36,7 @@ import { browserTools } from './tools.js';
       <div class="bd">
         <div class="meta" data-context></div>
         <textarea data-task maxlength="4000" aria-label="Task" placeholder="What should the agent write on this page?"></textarea>
-        <select data-skill aria-label="Agent capability"><option value="auto">Detect capability</option><option>email</option><option>video</option><option>research</option></select>
+        <select data-skill aria-label="Agent capability"><option value="auto">Detect capability</option><option value="form">Form filling</option><option value="notes">Page notes</option><option value="thumbnail">Generate thumbnail</option><option>email</option><option>video</option><option>research</option></select>
         <div class="row"><button data-route>Find best agent</button><button class="alt" data-scan>Scan page</button></div>
         <div class="meta" data-meta></div>
         <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div></section>
@@ -58,7 +59,7 @@ import { browserTools } from './tools.js';
           <div class="meta" data-thumbnail-info></div>
           <div class="meta" data-thumbnail-destination></div>
           <select data-thumbnail-target aria-label="Thumbnail destination" hidden></select>
-          <div class="row"><button data-thumbnail-apply disabled>Upload thumbnail</button><button class="alt" data-thumbnail-scan>Scan uploads</button></div>
+          <div class="row"><button data-thumbnail-apply disabled>Upload thumbnail</button><button data-thumbnail-download class="alt" disabled>Save image</button><button class="alt" data-thumbnail-scan>Scan uploads</button></div>
           <div data-thumbnail-status role="status"></div>
         </details>
       </div>
@@ -75,6 +76,7 @@ import { browserTools } from './tools.js';
   const thumbnailStatus = (message: string) => { q('[data-thumbnail-status]').textContent = message; };
   function updateThumbnail() {
     q<HTMLButtonElement>('[data-thumbnail-apply]').disabled = preparingThumbnail || !thumbnailFile || !uploadTarget || thumbnailApplied;
+    q<HTMLButtonElement>('[data-thumbnail-download]').disabled = preparingThumbnail || !thumbnailFile;
     q('[data-thumbnail-destination]').textContent = uploadTarget
       ? `Destination: ${uploadTarget.label}. This website may begin uploading as soon as you click Upload thumbnail.`
       : uploadTargets.length ? 'More than one image field found. Choose the intended destination.'
@@ -100,9 +102,8 @@ import { browserTools } from './tools.js';
   q<HTMLDetailsElement>('[data-tool="upload_thumbnail"]').ontoggle = () => {
     if (q<HTMLDetailsElement>('[data-tool="upload_thumbnail"]').open) scanUploads();
   };
-  q<HTMLInputElement>('[data-thumbnail-file]').onchange = async () => {
+  async function loadThumbnail(file?: File) {
     const version = ++thumbnailVersion;
-    const file = q<HTMLInputElement>('[data-thumbnail-file]').files?.[0];
     thumbnailFile = undefined; thumbnailApplied = false;
     q('[data-thumbnail-preview]').hidden = true; q('[data-thumbnail-info]').textContent = '';
     thumbnailStatus(''); preparingThumbnail = !!file; updateThumbnail();
@@ -125,6 +126,15 @@ import { browserTools } from './tools.js';
     } finally {
       if (version === thumbnailVersion) { preparingThumbnail = false; updateThumbnail(); }
     }
+  }
+  q<HTMLInputElement>('[data-thumbnail-file]').onchange = () => {
+    void loadThumbnail(q<HTMLInputElement>('[data-thumbnail-file]').files?.[0]);
+  };
+  q('[data-thumbnail-download]').onclick = () => {
+    if (!thumbnailFile || preparingThumbnail) return;
+    const url = URL.createObjectURL(thumbnailFile), link = document.createElement('a');
+    link.href = url; link.download = thumbnailFile.name; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
   q('[data-thumbnail-apply]').onclick = () => {
     if (!uploadTarget || !thumbnailFile || preparingThumbnail || thumbnailApplied) return;
@@ -164,10 +174,13 @@ import { browserTools } from './tools.js';
   }
   function scan() {
     reset();
-    snapshot = browserTools.fillForm.inspect();
+    const notes = skillEl.value === 'notes' || (skillEl.value === 'auto' && classify(taskEl.value) === 'notes');
+    snapshot = browserTools.fillForm.inspect(notes);
     scanUploads();
     const fields = snapshot.page.fields;
-    q('[data-context]').textContent = `${snapshot.page.title}\n${fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found. Open an editor, then scan again.'}\nPage labels and format are shared for this task. Existing field values stay here.`;
+    q('[data-context]').textContent = `${snapshot.page.title}\n${notes
+      ? `Page notes: ${snapshot.page.content?.length ?? 0} visible characters will be sent with this task.`
+      : fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found. You can still generate notes or an image.'}\nPage labels and format are shared for this task. Existing field values stay here.`;
   }
   async function post<T>(path: string, body: unknown): Promise<T> {
     const response = await chrome.runtime.sendMessage({ kind: 'agent-api', path, body });
@@ -195,17 +208,19 @@ import { browserTools } from './tools.js';
     try {
       route = await post<Route>('route', { task: taskEl.value, skill: skillEl.value, page: snapshot!.page });
       metaEl.textContent = `${route.name} · ${route.skill} · score ${(route.score * 100).toFixed(0)}% (${route.accepted}✓/${route.rejected}✗)\n${route.endpoint}`;
+      if (route.skill === 'thumbnail') setErr('Thumbnail prompts go to the free Pollinations service and may be publicly cached. Only your prompt is sent; page text is not used.');
     } catch (error) { setErr(error instanceof Error ? error.message : 'Route failed.'); }
     finally { busy = false; updateActions(); }
   };
   q('[data-run]').onclick = async () => {
     if (busy || !route || !snapshot) return;
-    busy = true; setErr(''); updateActions();
+    busy = true; setErr('Generating… local models and free image requests may take a minute.'); updateActions();
     try {
       const output = await post<ExtensionRun>('run', {
         task: taskEl.value, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page
       });
       output.fills = validateFills(output.fills ?? [], snapshot.page);
+      output.image = parseImageArtifact(output.image);
       run = output;
       showDescriptions();
       resEl.textContent = output.fills.length ? output.fills.map(fill => {
@@ -215,7 +230,15 @@ import { browserTools } from './tools.js';
       }).join('\n\n') : output.result;
       resEl.hidden = false;
       q('[data-fill-heading]').hidden = false;
+      q('[data-fill-heading]').textContent = output.skill === 'notes' ? 'Page notes' : output.skill === 'thumbnail' ? 'Generated thumbnail' : 'Fill form';
+      if (output.image) {
+        const bytes = Uint8Array.from(atob(output.image.base64), character => character.charCodeAt(0));
+        q<HTMLDetailsElement>('[data-tool="upload_thumbnail"]').open = true;
+        await loadThumbnail(new File([bytes], output.image.fileName, { type: output.image.mimeType }));
+      }
       setErr(output.fills.length ? `${output.fills.length} field changes ready. Review above, then Apply to page.`
+        : output.skill === 'notes' ? 'Notes ready. Read or copy them here; the page has not changed.'
+        : output.image ? 'Image ready in Upload thumbnail. Preview it, then upload or save it.'
         : 'The agent proposed no field changes. You can copy its result or try another task.');
     } catch (error) { setErr(error instanceof Error ? error.message : 'Run failed.'); }
     finally { busy = false; updateActions(); }

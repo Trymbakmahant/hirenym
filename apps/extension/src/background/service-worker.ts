@@ -28,7 +28,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     void (async () => {
       const res = await fetch(`http://127.0.0.1:4173/api/ext/${msg.path}`, {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(msg.body), signal: AbortSignal.timeout(60000)
+        body: JSON.stringify(msg.body), signal: AbortSignal.timeout(200000)
       });
       const data = await res.json();
       if (!res.ok) throw Error(data.error || 'Agent request failed.');

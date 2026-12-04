@@ -60,7 +60,7 @@ function descriptor(el: Editor, id: string): PageField {
 function value(el: Editor) {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement ? el.value : el.textContent || '';
 }
-export function capturePage(): PageSnapshot {
+export function capturePage(includeContent = false): PageSnapshot {
   const targets: PageSnapshot['targets'] = new Map();
   const fields: PageField[] = [];
   function scan(root: Document | ShadowRoot) {
@@ -77,7 +77,7 @@ export function capturePage(): PageSnapshot {
     }
   }
   scan(document);
-  return {
+  const snapshot: PageSnapshot = {
     url: location.href, targets,
     page: {
       version: 1, origin: location.origin, title: clean(document.title, 160),
@@ -86,6 +86,22 @@ export function capturePage(): PageSnapshot {
         .slice(0, 5).map(el => clean(el.textContent, 120)), fields
     }
   };
+  if (includeContent) {
+    const root = document.querySelector('article, main, [role="main"]') || document.body;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const parts: string[] = [];
+    let length = 0;
+    while (walker.nextNode() && length < 12000) {
+      const parent = walker.currentNode.parentElement;
+      if (!parent || parent.closest('script, style, nav, header, footer, aside, button, input, textarea, select, [contenteditable], [hidden], [aria-hidden="true"], #hirenym-host')) continue;
+      if (!parent.getClientRects().length || getComputedStyle(parent).visibility !== 'visible') continue;
+      const text = clean(walker.currentNode.textContent, 12000 - length);
+      if (text) { parts.push(text); length += text.length + 1; }
+    }
+    const budget = Math.max(0, Math.min(12000, 23900 - JSON.stringify(snapshot.page).length));
+    snapshot.page.content = parts.join('\n').slice(0, budget);
+  }
+  return snapshot;
 }
 function unchanged(snapshot: PageSnapshot, fill: FieldFill): boolean {
   const target = snapshot.targets.get(fill.fieldId);
