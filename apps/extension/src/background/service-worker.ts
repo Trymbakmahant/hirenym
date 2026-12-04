@@ -1,41 +1,45 @@
-const desk = 'http://127.0.0.1:4173/dashboard';
-type Entry = { documentId:string; tabId:number; origin:string; expires:number; task?:string; callerId?:string };
-const pending = new Set<string>();
-chrome.runtime.onMessage.addListener((msg, sender, respond) => {
-  async function handle() {
-    if (msg.kind === 'enable' && sender.url === chrome.runtime.getURL('index.html')) {
-      const [tab] = await chrome.tabs.query({ active:true, currentWindow:true });
-      if (!tab?.id || !tab.url || !/^https?:/.test(tab.url) || tab.url.startsWith(desk)) throw Error('Choose a website tab first.');
-      const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:['content.js']});
-      const entry: Entry = { tabId:tab.id, documentId:frame.documentId!, origin:new URL(tab.url).origin, expires:Date.now()+300000 };
-      await chrome.storage.session.set({[`arm:${tab.id}`]:entry});
-      await chrome.scripting.executeScript({target:{tabId:tab.id, documentIds:[entry.documentId]}, world:'MAIN', files:['inpage.js']});
-      return {ok:true};
-    }
-    if (!sender.tab?.id || !sender.documentId || sender.frameId !== 0 || typeof msg.id !== 'string' || msg.id.length > 64) throw Error('Invalid caller.');
-    if (msg.kind === 'request') {
-      if (typeof msg.task !== 'string' || !msg.task.trim() || msg.task.length > 4000) throw Error('Invalid brief.');
-      const key = `arm:${sender.tab.id}`;
-      if (pending.has(key)) throw Error('Request in progress.');
-      pending.add(key);
-      try {
-        const entry = (await chrome.storage.session.get(key))[key] as Entry | undefined;
-        if (!entry || entry.expires < Date.now() || entry.documentId !== sender.documentId || entry.origin !== sender.origin) throw Error('Enable this page in HireNym first.');
-        await chrome.storage.session.remove(key);
-        const id = crypto.randomUUID();
-        await chrome.storage.session.set({[`job:${id}`]:{...entry, task:msg.task, callerId:msg.id, expires:Date.now()+300000}});
-        await chrome.tabs.create({url:`${desk}#request=${id}`});
-        return {ok:true};
-      } finally { pending.delete(key); }
-    }
-    if (sender.url?.split('#')[0] !== desk || !['hn:share','hn:load'].includes(msg.kind)) throw Error('Invalid console.');
-    const key = `job:${msg.id}`, entry = (await chrome.storage.session.get(key))[key] as Entry | undefined;
-    if (!entry || entry.expires < Date.now()) { await chrome.storage.session.remove(key); throw Error('Request expired.'); }
-    if (msg.kind === 'hn:load') return {task:entry.task, origin:entry.origin};
-    if (typeof msg.result !== 'string' || msg.result.length > 16000) throw Error('Invalid result.');
-    await chrome.storage.session.remove(key);
-    return await chrome.tabs.sendMessage(entry.tabId, {kind:'deliver', id:entry.callerId, result:msg.result}, {documentId:entry.documentId});
+async function openPanel(tab?: chrome.tabs.Tab) {
+  const [target] = tab ? [tab] : await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!target?.id || (target.url && !/^https?:\/\//.test(target.url))) {
+    throw Error('Open an http or https website first. Chrome internal pages cannot show the panel.');
   }
-  void handle().then(respond, e => respond({ error:e instanceof Error ? e.message : 'Extension request failed.' }));
-  return true;
+  await chrome.tabs.sendMessage(target.id, { kind: 'open-panel' }, { frameId: 0 }).then(response => {
+    if (!response?.ok) throw Error('Panel did not respond.');
+  }).catch(async () => {
+    await chrome.scripting.executeScript({ target: { tabId: target.id! }, files: ['content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId: target.id! }, files: ['inpage.js'], world: 'MAIN' });
+    const response = await chrome.tabs.sendMessage(target.id!, { kind: 'open-panel' }, { frameId: 0 });
+    if (!response?.ok) throw Error('Reload this website, then open HireNym again.');
+  });
+  await chrome.action.setBadgeText({ text: '' });
+}
+
+const message = (error: unknown) => error instanceof Error ? error.message : 'Unable to open HireNym. Reload the website and try again.';
+chrome.commands.onCommand.addListener(command => {
+  if (command === 'open-hirenym') void openPanel().catch(async error => {
+    await chrome.action.setBadgeText({ text: '!' });
+    await chrome.action.setTitle({ title: message(error) });
+  });
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  // Only these fixed operations are exposed; page callers cannot choose a fetch URL.
+  if (msg.kind === 'agent-api' && sender.tab && ['route', 'run', 'rate'].includes(msg.path)) {
+    void (async () => {
+      const res = await fetch(`http://127.0.0.1:4173/api/ext/${msg.path}`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(msg.body), signal: AbortSignal.timeout(60000)
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || 'Agent request failed.');
+      respond({ data });
+    })().catch(error => respond({ error: error instanceof TypeError
+      ? 'Cannot reach HireNym. Start npm run demo and npm run maker, then try again.' : message(error) }));
+    return true;
+  }
+  if (msg.kind === 'open-panel') {
+    void openPanel().then(() => respond({ ok: true }), error => respond({ error: message(error) }));
+    return true;
+  }
+  respond({ error: 'Unknown message.' });
 });
