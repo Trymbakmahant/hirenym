@@ -105,6 +105,9 @@ try {
   assert.deepEqual(requests.at(-1).page.fields.map(field => field.label), ['Title', 'Description']);
   assert.equal(requests.at(-1).page.fields[0].maxLength, 100);
   assert.equal(await evaluate(maker, `document.querySelector('#title').value`), '');
+  await evaluate(maker, `${field('[data-tool="preview_description"]')}.open = true`);
+  assert.match(await evaluate(maker, `${field('[data-description]')}.textContent`), /Description.*In this video/s);
+  assert.equal(await evaluate(maker, `document.querySelector('#description').value`), '');
   await evaluate(maker, `${field('[data-apply]')}.click()`);
   assert.match(await evaluate(maker, `document.querySelector('#description').value`), /ENS/);
   await evaluate(maker, `${field('[data-accept]')}.click()`);
@@ -183,6 +186,65 @@ try {
   assert.equal(await evaluate(maker, `document.querySelector('#password').value`), 'PRIVATE-password');
   assert.equal(await evaluate(maker, `document.querySelector('#api-key').value`), 'PRIVATE-key');
   console.log('Context-aware fill handles arbitrary labels, limits, select options and shadow editors; private values stay local and stale fields block Apply.');
+
+  const runCount = requests.length;
+  await evaluate(maker, `
+    document.body.insertAdjacentHTML('beforeend', '<label>Avatar<input type="file" id="avatar" accept="image/png"></label><label>Video<input type="file" id="video-upload" accept="video/*"></label>');
+    window.thumbnailEvents = 0;
+    document.querySelector('#thumbnail').addEventListener('change', () => window.thumbnailEvents++);
+    window.chooseTestThumbnail = file => {
+      const files = new DataTransfer(); files.items.add(file);
+      ${field('[data-thumbnail-file]')}.files = files.files;
+      ${field('[data-thumbnail-file]')}.dispatchEvent(new Event('change', {bubbles:true}));
+    };
+    ${field('[data-tool="upload_thumbnail"]')}.open = true;
+  `);
+  await evaluate(maker, `(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#dcff6d'; ctx.fillRect(0,0,320,180);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    window.testThumbnail = new File([blob], 'ens-thumbnail.png', {type:'image/png'});
+    window.chooseTestThumbnail(window.testThumbnail);
+  })()`);
+  await wait(maker, `!${field('[data-thumbnail-apply]')}.disabled`);
+  assert.equal(await evaluate(maker, `${field('[data-thumbnail-target]')}.hidden`), true);
+  assert.match(await evaluate(maker, `${field('[data-thumbnail-destination]')}.textContent`), /Video thumbnail/);
+  assert.match(await evaluate(maker, `${field('[data-thumbnail-info]')}.textContent`), /320×180/);
+  assert.equal(await evaluate(maker, `document.querySelector('#thumbnail').files.length`), 0);
+  assert.equal(await evaluate(maker, `window.thumbnailEvents`), 0);
+  await evaluate(maker, `${field('[data-thumbnail-apply]')}.click()`);
+  assert.equal(await evaluate(maker, `document.querySelector('#thumbnail').files[0].name`), 'ens-thumbnail.png');
+  assert.equal(await evaluate(maker, `window.thumbnailEvents`), 1);
+  assert.equal(await evaluate(maker, `document.querySelector('#avatar').files.length`), 0);
+  assert.equal(await evaluate(maker, `document.querySelector('#video-upload').files.length`), 0);
+  await wait(maker, `document.querySelector('#thumbnail-preview').naturalWidth === 320`);
+  await evaluate(maker, `window.chooseTestThumbnail(new File(['not an image'], 'wrong.txt', {type:'text/plain'}))`);
+  await wait(maker, `${field('[data-thumbnail-status]')}.textContent.includes('Choose a PNG')`);
+  assert.equal(await evaluate(maker, `${field('[data-thumbnail-apply]')}.disabled`), true);
+  await evaluate(maker, `window.chooseTestThumbnail(new File(['broken image'], 'broken.png', {type:'image/png'}))`);
+  await wait(maker, `${field('[data-thumbnail-status]')}.textContent.includes('could not be read')`);
+  assert.equal(await evaluate(maker, `window.thumbnailEvents`), 1);
+  await evaluate(maker, `document.querySelector('#thumbnail').accept = 'image/jpeg'; window.chooseTestThumbnail(window.testThumbnail)`);
+  await wait(maker, `!${field('[data-thumbnail-apply]')}.disabled`);
+  await evaluate(maker, `${field('[data-thumbnail-apply]')}.click()`);
+  assert.match(await evaluate(maker, `${field('[data-thumbnail-status]')}.textContent`), /does not accept/);
+  assert.equal(await evaluate(maker, `window.thumbnailEvents`), 1);
+  await evaluate(maker, `document.querySelector('#thumbnail').accept = 'image/png'; window.chooseTestThumbnail(window.testThumbnail)`);
+  await wait(maker, `!${field('[data-thumbnail-apply]')}.disabled`);
+  await evaluate(maker, `{
+    const replacement = document.querySelector('#thumbnail').cloneNode(true); replacement.value = '';
+    document.querySelector('#thumbnail').replaceWith(replacement); ${field('[data-thumbnail-apply]')}.click();
+  }`);
+  assert.match(await evaluate(maker, `${field('[data-thumbnail-status]')}.textContent`), /field changed/);
+  assert.equal(await evaluate(maker, `document.querySelector('#thumbnail').files.length`), 0);
+  await evaluate(maker, `
+    document.body.insertAdjacentHTML('beforeend', '<label>Second thumbnail<input id="second-thumbnail" type="file" accept="image/png"></label>');
+    ${field('[data-thumbnail-scan]')}.click();
+  `);
+  assert.equal(await evaluate(maker, `${field('[data-thumbnail-target]')}.hidden`), false);
+  assert.equal(await evaluate(maker, `${field('[data-thumbnail-apply]')}.disabled`), true);
+  assert.equal(requests.length, runCount);
+  console.log('Description preview leaves fields unchanged. Thumbnail preview, explicit upload, destination matching, format validation and stale-field guards passed without agent requests.');
 
   // Verify activation also works on the dashboard, which previously returned early.
   const dashboard = await page('http://127.0.0.1:4173/dashboard');
