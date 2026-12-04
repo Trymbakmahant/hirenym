@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { skills, type Agent, type Listing } from '../../packages/contracts/tasks.js';
+import { templateSkills, type Agent, type Listing } from '../../packages/contracts/tasks.js';
 
 export class Directory {
-  constructor(private db: DatabaseSync, readonly demo: boolean) {
+  constructor(private db: DatabaseSync, readonly demo: boolean, localAgents = false) {
     db.exec(`CREATE TABLE IF NOT EXISTS cards(name TEXT PRIMARY KEY, skill TEXT, endpoint TEXT, demo INTEGER);
       CREATE TABLE IF NOT EXISTS subscriptions(owner TEXT, name TEXT, active INTEGER, PRIMARY KEY(owner,name));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, owner TEXT, name TEXT, verdict TEXT);`);
-    if (demo) for (const skill of skills) for (const family of ['atlas', 'quill']) {
+    if (demo && localAgents) for (const skill of ['form', 'notes', 'thumbnail'] as const) {
+      this.save({ name: `${skill}.local.demo`, skill, demo: true, endpoint: `http://127.0.0.1:4175/agents/${skill}` });
+    }
+    if (demo && !localAgents) for (const skill of templateSkills) for (const family of ['atlas', 'quill']) {
       this.save({ name: `${skill}.${family}.demo`, skill, demo: true, endpoint: 'http://127.0.0.1:4174/task' });
     }
   }

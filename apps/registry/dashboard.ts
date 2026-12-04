@@ -1,4 +1,4 @@
-import type { Snapshot, Route } from '../../packages/contracts/tasks.js';
+import type { Snapshot, Route, TaskResult } from '../../packages/contracts/tasks.js';
 import '@ui-sdk/web/toggle';
 import { activity } from './activity.js';
 
@@ -25,8 +25,9 @@ function reset() {
 }
 function render() {
   const { agents, demo } = snapshot;
-  el('mode').textContent = demo ? 'LOCAL SANDBOX' : 'ENS / SEPOLIA';
-  el('hint').textContent = demo ? 'Sandbox uses local template agents, not ENS records. Start live mode to register a name.' : 'Reads the skill and task destination from the maker’s ENS records.';
+  el('mode').textContent = snapshot.localAgents ? 'LOCAL AI AGENTS' : demo ? 'LOCAL SANDBOX' : 'ENS / SEPOLIA';
+  el('hint').textContent = snapshot.localAgents ? 'Local testing: form and notes use Ollama; thumbnails use Pollinations. These .demo names are not ENS registrations.'
+    : demo ? 'Sandbox uses local template agents, not ENS records. Start live mode to register a name.' : 'Reads the skill and task destination from the maker’s ENS records.';
   el('register').querySelector('button')!.disabled = demo;
   el('agents').textContent = String(agents.filter(a => a.enabled).length);
   el('runs').textContent = String(agents.reduce((n,a) => n+a.completed,0));
@@ -68,8 +69,12 @@ el('send').onclick = () => action(async () => {
   const route = selected;
   reset(); task.disabled = true; skill.disabled = true;
   try {
-    const output = await api<{id:string;result:string}>('run', {task:task.value,skill:skill.value,name:route.name,endpoint:route.endpoint});
+    const output = await api<TaskResult & {id:string}>('run', {task:task.value,skill:skill.value,name:route.name,endpoint:route.endpoint});
     job = output.id; el('result').textContent = output.result; el('output').hidden = false; el('feedback').hidden = false;
+    const image = el<HTMLImageElement>('image-result');
+    image.hidden = !output.image;
+    if (output.image) image.src = `data:${output.image.mimeType};base64,${output.image.base64}`;
+    else image.removeAttribute('src');
     el('share').hidden = !requester;
     await refresh();
   } finally { task.disabled = false; skill.disabled = false; }

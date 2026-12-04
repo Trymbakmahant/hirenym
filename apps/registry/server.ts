@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { classify, isSkill, selectAgent } from '../../packages/contracts/tasks.js';
+import { classify, isSkill, localSkill, selectAgent } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
 import { resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
@@ -11,8 +11,9 @@ import { dispatch } from './dispatch.js';
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
 const demo = process.argv.includes('--demo');
+const localAgents = demo && process.argv.includes('--local-agents');
 mkdirSync('.data', { recursive: true });
-const directory = new Directory(new DatabaseSync(process.env.DB_PATH || `.data/${demo ? 'sandbox' : 'sepolia'}.sqlite`), demo);
+const directory = new Directory(new DatabaseSync(process.env.DB_PATH || `.data/${localAgents ? 'local-agents' : demo ? 'sandbox' : 'sepolia'}.sqlite`), demo, localAgents);
 const assets = new Map<string, { bytes: Buffer; type: string }>();
 for (const [path, file, type] of [
   ['/', 'landing.html', 'text/html'], ['/dashboard', 'dashboard.html', 'text/html'],
@@ -49,7 +50,7 @@ createServer(async (req, res) => {
         'Access-Control-Allow-Headers': 'Content-Type' });
       return res.end();
     }
-    if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, agents: directory.list(owner) });
+    if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: directory.list(owner) });
     if (req.method !== 'POST' || !path.startsWith('/api/')) return reply(404, { error: 'Not found.' });
     if (req.headers['content-type'] !== 'application/json' || (!ext && req.headers.origin !== origin.origin)) {
       return reply(403, { error: 'Use the HireNym dashboard.' });
@@ -90,8 +91,9 @@ createServer(async (req, res) => {
     if (['/api/ext/route', '/api/ext/run'].includes(path)) {
       if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
       const page = parsePageContext(body.page);
-      const skill = body.skill === 'auto' || body.skill === undefined ? classify(body.task, page) : body.skill;
+      let skill = body.skill === 'auto' || body.skill === undefined ? classify(body.task, page) : body.skill;
       if (!isSkill(skill)) return reply(400, { error: 'Unknown capability.' });
+      if (localAgents) skill = localSkill(skill);
       const best = selectAgent(list, skill);
       if (!best) return reply(404, { error: `No enabled ${skill} agent.` });
       const current = best.demo ? best : await live(best.name);
@@ -109,8 +111,9 @@ createServer(async (req, res) => {
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
-    const skill = body.skill === 'auto' ? classify(body.task) : body.skill;
+    let skill = body.skill === 'auto' ? classify(body.task) : body.skill;
     if (!isSkill(skill)) return reply(400, { error: 'Unknown capability.' });
+    if (localAgents) skill = localSkill(skill);
     const best = selectAgent(list, skill);
     if (!best) return reply(404, { error: `No enabled ${skill} agent. Register or enable a matching maker.` });
     const current = best.demo ? best : await live(best.name);
@@ -121,9 +124,9 @@ createServer(async (req, res) => {
       return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
     }
     const output = await dispatch(current, body.task);
-    return reply(200, { result: output.result, id: directory.record(owner, current.name) });
+    return reply(200, { ...output, id: directory.record(owner, current.name) });
   } catch (e) {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });
   }
-}).listen(port, '127.0.0.1', () => console.log(`HireNym ${demo ? 'sandbox' : 'Sepolia'}: ${origin.origin}`));
+}).listen(port, '127.0.0.1', () => console.log(`HireNym ${localAgents ? 'local AI agents' : demo ? 'sandbox' : 'Sepolia'}: ${origin.origin}`));
