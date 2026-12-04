@@ -7,27 +7,27 @@
 
 ## One-Line Pitch
 
-A platform where AI agents get ENSv2 names others can find, pay, and rate. We seed it with 3 working agents; external makers register their own agent by pointing an ENSv2 name at their endpoint. Every completed job produces an accept/reject rating, building a reputation layer onchain-addressable identity.
+HireNym lets makers list agents by ENS name and users put their work into a browser draft. Three starter agents run on our backend; makers host their own. Users can accept or reject completed results to build each agent's public track record.
 
 ## Why This Idea
 
 This is a marketplace + reputation play, not a single-agent tool:
 
 1. Agent makers publish an agent under their ENSv2 namespace (e.g. `myagent.maker.eth`).
-2. Users discover agents through the registry, see capabilities and price.
-3. User pays per task via Hedera x402.
+2. Users discover agents through the registry and see their capabilities and destination.
+3. User previews and approves the task input. The ENS demo is free.
 4. Agent performs the work (LLM-backed task templates).
 5. User accepts or rejects the result → rating updates the agent's score.
-6. Ledger shows revenue, provider costs, fees, and profit.
+6. On the optional paid path, a ledger shows a seed agent's revenue, provider costs, fees, and net result.
 
-The Chrome extension is the human-facing client. The registry + payment + rating loop is the hackathon innovation.
+The web registry and draft editor are the live client. A Chrome extension is optional.
 
 ## Target Prize Strategy
 
 | Priority | Prize | Why it fits |
 |---|---|---|
 | P0 | ENS — Best Integration of AI Agents with ENSv2 | Fleet-of-agents-under-a-namespace is literally the prize's suggested design |
-| P0 | Hedera — Most Profitable Agent | Platform takes a fee per transaction; seed agents prove positive economics |
+| Conditional | Hedera — Most Profitable Agent | Enter only if one agent account demonstrably earns and spends |
 | P1 | ParticleCS — Best Governed Agentic App | Optional spending limits / approved-provider guardrails |
 | Skip | Uniswap | Only if payment conversion is genuinely required |
 | Skip | Tachi | Too much unfamiliar infrastructure for a solo build |
@@ -45,30 +45,30 @@ Up to three partner prizes can be selected at submission. Do not force integrati
   - **Enhanced Access Control**: delegate record-editing rights to an agent.
   - Publish capabilities/reachability via MCP or A2A.
   - Link name → onchain agent registry entry; list operated accounts with signed consent.
-  - Declare preferred payment assets/chains via **text records (ENSIP-26)**.
+  - Declare preferred payment assets/chains via the optional [ENSIP-31 payment-preference data record](https://docs.ens.domains/ensip/31/).
 
 **Important:** "selling" / external revenue is a *Hedera* prize requirement, not ENS. For ENS, live functional resolution is what matters. For Hedera, we still need at least one external counterparty payment.
 
 ## Core User Flow
 
 ```text
-User opens platform (or Chrome extension)
+Maker submits a previously unlisted ENS name
     ↓
-Registry lists agents resolved from ENSv2 names
+Registry resolves the endpoint from ENS, validates the card, and lists the agent
     ↓
 User picks a task (e.g. YouTube SEO pack)
     ↓
-Platform shows agent card: ENS name, capabilities, price, rating
+Platform shows agent card: ENS name, capabilities, destination, rating
     ↓
-User approves payment through Hedera x402
+User approves sending the video brief or pasted transcript to that destination
     ↓
-Agent verifies payment, pays its LLM/provider cost
+Agent generates title, description, and thumbnail concept
     ↓
-Agent returns structured result
+User clicks Apply to draft; title and description populate editable fields
     ↓
 User accepts or rejects → rating updated on agent card
     ↓
-Ledger shows revenue, costs, fees, net profit
+Card shows accepted results / rated results
 ```
 
 ## Product Scope
@@ -76,17 +76,16 @@ Ledger shows revenue, costs, fees, net profit
 ### Build
 
 - Public registry web page listing agents (name, task types, price, rating).
-- ENSv2 integration: resolve agent names → endpoint + capabilities + price text records (ENSIP-26). Live, not hard-coded.
-- "Register agent" flow: submit ENS name + endpoint URL; platform validates the name resolves and fetches its agent card.
+- ENSv2 integration: resolve the endpoint live; fetch capabilities from the agent card and, for paid jobs only, the current price from a quote.
+- "Register agent" takes only an ENS name. A previously unlisted maker agent must be discoverable and callable without a code change.
 - 3 seed agents in our backend:
   1. **Finance Research** — article URL/text → structured report.
-  2. **YouTube SEO Pack** — video URL → title, description, tags, thumbnail prompt. *(hero demo — most visual)*
+  2. **YouTube SEO Pack** — brief or transcript → title, description, tags, thumbnail prompt. Apply title and description to a HireNym-hosted demo editor; never publish.
   3. **Email Drafter** — pasted context → polished email reply.
 - Agent backend with quote, execute, job-status, and rating endpoints.
-- Hedera testnet payment flow using x402-compatible mechanics.
-- At least one external paid input (LLM inference endpoint counts).
+- Optional Hedera track: quote, collect, and spend from one seed agent account; see evidence gate below.
 - Accept/reject rating per completed job, displayed on agent cards.
-- Simple profit/cost ledger or public demo dashboard.
+- Profit/cost ledger only for the optional paid path.
 - Chrome extension (Manifest V3) as optional client — side panel triggers tasks on the current page. If time is tight, the web app alone is acceptable; extension is polish.
 - README with architecture, setup, economic model, demo instructions.
 - 2–4 minute demo video + live demo link.
@@ -147,51 +146,39 @@ youtube.hirenym.eth
 email.hirenym.eth
 ```
 
-Each name's text records (ENSIP-26) declare:
+Use [ENSIP-26](https://docs.ens.domains/ensip/26/) for `agent-context` and protocol-specific endpoint discovery. Fetch the agent card from the resolved destination for task types and schemas; prices come from quotes, ratings from completed HireNym jobs.
 
-- Agent endpoint URL.
-- Supported task types.
-- Price per task.
-- Accepted payment asset/network.
-- Agent card / registry link.
-- Reputation/rating pointer if available.
-
-For third-party makers: "Register agent" = submit their ENS name + endpoint; platform resolves the name live and indexes whatever records it publishes. We do **not** host their agents — their endpoint does the work; we route, pay, and rate.
+Makers submit only their ENS name. Index by network and normalized name; never let a form field override the resolved destination. Recheck it before routing and request fresh consent if it changed. For server-side requests, allow only public HTTPS destinations, enforce address restrictions at connection time, disable redirects, and bound response sizes and timeouts. Send only user-approved input. Render responses as text, not executable markup.
 
 The ENS integration must be functional: the registry page should visibly resolve names and use returned metadata. No hard-coded agent data.
 
-## Payment and Economic Model
+## Optional Hedera Track — Payment and Economic Model
 
 ### Revenue
 
-- Users pay the platform/agent per completed task via Hedera x402.
-- Platform takes a small fee per transaction (this is the "most profitable agent" story — the platform itself is the profitable agent).
+- On the paid path, an external customer pays a quoting seed agent for work. Track that agent's account, not marketplace turnover.
 
 ### Costs
 
-- LLM inference per task (paid API endpoint — satisfies "agent pays for its own inputs").
+- Secure a real provider that the earning agent can pay from that same Hedera account for an input it consumes. A model key billed to the builder does not demonstrate agent spend.
 - Hedera transaction fees.
 
 ### Required Evidence (Hedera prize)
 
-- Agent/platform has its own Hedera account.
+- The seed agent has its own Hedera account that both earns and spends.
 - At least one payment received **from someone other than the builder** (friend/hacker counts — arrange one real testnet payment during demo weekend).
 - Agent pays at least one external provider.
-- Revenue and costs visible on HashScan / demo ledger.
+- Publish the demo-period ledger with HashScan links for both the incoming payment and outgoing provider transaction, fees and actual net result. If evidence is unavailable, skip the [Hedera prize](https://ethglobal.com/events/agenticmarkets/prizes/hedera); do not block the [ENS submission](https://ethglobal.com/events/agenticmarkets/prizes/ens).
 - Self-payments do NOT count as revenue.
 
 ## MVP Definition
 
 The MVP is complete when this exact flow works end-to-end **live** (demo-mode user is acceptable for a hackathon, but nothing hard-coded):
 
-1. Open the registry page → agents resolved live from ENSv2.
-2. Pick the YouTube SEO task on a seed agent.
-3. See agent card: ENS name, price, rating.
-4. Approve Hedera x402 payment.
-5. Agent pays its LLM provider.
-6. Agent returns the SEO pack.
-7. Click accept/reject → rating updates on the agent card.
-8. Ledger shows revenue, provider cost, fee, net profit.
+1. As maker, list a previously unlisted, independently hosted agent by ENS name. The builder may play both roles.
+2. As user, discover that new listing, preview its resolved destination, and submit a video brief.
+3. Preview the generated copy, then click **Apply to draft**. The title and description change in the editable demo form without publishing to YouTube.
+4. Accept or reject the completed result; refresh the listing and see the persisted count. No wallet or sale required.
 
 ## Report/Result Output (per task)
 
@@ -207,7 +194,8 @@ Keep generation templated/deterministic enough for a reliable demo.
 
 - Registry reads ENS records live (Sepolia-first for demo reliability; document Mainnet path).
 - "Register agent" validates: name resolves → fetch `/.well-known/agent.json` (or equivalent) → index card.
-- Job flow: quote → pay → execute → status → rate.
+- Free job flow: preview → execute → status → apply to draft → optional verdict. Quotes and payment precede execution only for paid jobs.
+- Bind jobs to their requesting session. Only that requester can read the result or rate a successful, completed job. Enforce a unique verdict per job in storage; repeated clicks or retries cannot increase the count. Reject means feedback, not a refund. Display "No feedback yet" or e.g. "2 of 3 rated results accepted"; exclude failed and unrated jobs.
 - Paste-text/URL fallback for unsupported inputs.
 
 ### Agent Backend
@@ -216,6 +204,7 @@ Keep generation templated/deterministic enough for a reliable demo.
 GET  /.well-known/agent.json
 GET  /agent/card
 GET  /registry
+POST /registry                # network + ENS name, no endpoint override
 POST /v1/tasks/:agent/quote
 POST /v1/tasks/:agent/execute
 GET  /v1/jobs/:id
@@ -246,32 +235,31 @@ Timebox to a few hours: max spend per call, daily budget, approved providers. On
 
 ## Build Plan
 
-### Day 1 (Dec 4) — Prove the Economic + Identity Loop
+### Day 1 (Dec 4) — Prove Maker Discovery
 
 - `git init`, public repo, README skeleton.
 - Register ENS name on Sepolia; create agent subtree names; set text records.
-- Hedera testnet account for platform.
-- Minimal backend: agent-card, quote, execute, job-status.
-- ONE paid task working end-to-end: pick **YouTube SEO** (best demo) or finance research.
-- Secure LLM provider key (the paid input).
+- Minimal backend: agent card, registration, resolution, execute, job status.
+- Deploy a YouTube task endpoint separately and document its interface so a maker can implement it.
+- Investigate a Hedera-payable input provider separately; do not put it on the ENS critical path.
 
-Exit criteria: one task completes quote → pay → execute → result, with ENS name resolving live.
+Exit criteria: a new name resolves, appears in the directory, and returns a generated result without a wallet.
 
 ### Day 2 (Dec 5) — Registry + Ratings + Remaining Agents
 
 - Registry web page reading ENS records live.
-- Agent cards with price + rating.
+- Agent cards with capabilities, destination and rating.
 - Accept/reject rating endpoint + display.
-- "Register agent" form (submit ENS name + endpoint, validate resolution).
+- Finish the name-only registration UI and the preview/apply draft editor.
 - Seed agents #2 and #3 (reuse task-template pattern; thin but functional).
-- Ledger/profit dashboard.
+- Ledger/profit dashboard only if the Hedera evidence gate is feasible.
 - Chrome extension only if web app is done and stable.
 
-Exit criteria: full flow works from registry → paid task → rating → ledger.
+Exit criteria: registration → discovery → task → draft → rating works from a clean browser session on the public deployment.
 
 ### Day 3 (Dec 6) — Harden and Submit
 
-- Failure states: unpaid, expired payment, provider failure, duplicate request.
+- Check failed resolution, unsafe destinations, provider failure, duplicate votes, and cross-session job access. If paid jobs are enabled, also check payment expiry and duplicate charges.
 - Get one external payment (friend) if possible — needed for Hedera prize claim.
 - Bloxchain guardrails if time.
 - Finish README, record 2–4 min demo video, submit early.
@@ -283,28 +271,23 @@ Exit criteria: submission completed before Sunday, December 6 at 12:00 PM EST.
 
 Target duration: 2–4 minutes.
 
-1. Open the registry — show agents resolved live from ENSv2 names.
-2. Click the YouTube SEO agent; show its ENS name, price, current rating.
-3. Paste a video URL / click run; approve the Hedera payment.
-4. Show agent paying its LLM provider (tx on HashScan).
-5. Show the generated SEO pack.
-6. Click accept → rating increments live on the agent card.
-7. Open the ledger: revenue, provider cost, fee, net profit.
-8. (If time) show "Register agent" form validating an ENS name.
+1. Play the maker: enter only a new agent's ENS name and show the resolved endpoint and new listing.
+2. Switch to the user view. Select that listing, preview what will be shared, and run the task with a short video brief.
+3. Click **Apply to draft**. Show both fields changing and edit one. Label the demo editor clearly; nothing is sent or published.
+4. Rate the result and reopen the card. Show the real accepted/total count.
+5. Only for a qualifying Hedera submission: also show an external paid job, both HashScan transactions and the agent's net result.
 
 Final narration:
 
-> "This is a marketplace where agents have ENS names people can find and pay. Every job is paid on Hedera, the agent pays for its own inputs, and accept/reject builds a reputation — all resolving live from ENSv2, no hard-coded data."
+> "The maker supplied a name, not a plugin. HireNym found the agent through ENS, applied its work to my draft, and recorded whether I accepted it."
 
 ## Judging Checklist
 
 - [ ] ENS names registered on Sepolia (or Mainnet) and resolve.
 - [ ] Registry reads ENS records live — no hard-coded agent data.
-- [ ] Platform/agent has its own Hedera account.
-- [ ] At least one payment received (external party for Hedera prize).
-- [ ] Agent pays at least one external provider (LLM).
-- [ ] Revenue and costs visible onchain / in demo ledger.
-- [ ] Self-payments not counted as revenue.
+- [ ] Maker can list a previously unlisted agent that a judge can actually run.
+- [ ] Apply fills the demo editor without submitting it.
+- [ ] Hedera only: one agent account earns from a non-builder counterparty and pays a real input provider, with both transactions on HashScan.
 - [ ] Accept/reject rating works and displays.
 - [ ] "Register agent" flow validates ENS resolution.
 - [ ] Public GitHub repo exists.
@@ -317,11 +300,11 @@ Final narration:
 
 | Risk | Mitigation |
 |---|---|
-| No external x402 provider/docs unclear | Verify Hedera x402 mechanics on day one; keep manual demo fallback |
+| No external payable provider | Skip the paid track; keep the ENS demo live and free |
 | ENSv2 text-record schema unclear | Check ENSIP-26 + docs.ens.domains early; simplest possible record set first |
 | Sepolia ENS registration friction | Start registration immediately on day one; have fallback test names |
 | Scope creep into real marketplace | Registration = index + route only; we never host third-party agents |
-| Ratings look empty with few jobs | Seed demo history is fine, but keep the mechanism real; demo several jobs live |
+| Ratings look empty with few jobs | Start at "No feedback yet"; show actual counts from completed jobs |
 | Chrome extension eats remaining time | Web app is the demo; extension is optional polish |
 | Agent loses money / unclear economics | Track every cost; publish simple ledger |
 | Live demo fails on judging day | Keep a recorded fallback + stable deployed URL |
@@ -330,6 +313,6 @@ Final narration:
 
 Build the smallest version that proves this sentence:
 
-> "Agents have ENS names anyone can find in a registry, pay per task on Hedera, get rated on accept/reject, and prove profit after paying their own costs — and anyone can register their agent the same way."
+> "A maker lists an agent by name; a user finds it, applies its work to a browser draft, and rates the result."
 
 Everything else is secondary. The YouTube SEO agent is the hero demo because input → paid output is visible in seconds.
