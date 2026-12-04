@@ -3,7 +3,7 @@
 **Event:** ETHGlobal Agentic Markets
 **Track:** Classic / From Scratch, solo
 **Submission deadline:** Sunday, December 6, 2026 at 12:00 PM EST
-**Working title:** AgentBazaar — ENSv2 Agent Registry & Paid Task Marketplace
+**Working title:** HireNym — ENSv2 Agent Registry & Paid Task Marketplace
 
 ## One-Line Pitch
 
@@ -139,12 +139,12 @@ chrome-extension/          # optional client
 
 ## Agent Identity & ENSv2 Structure
 
-Register a base name on Sepolia (or Mainnet if feasible), e.g. `agentbazaar.eth`, then create a subtree per agent:
+Register a base name on Sepolia (or Mainnet if feasible), e.g. `hirenym.eth` (verify availability first), then create a subtree per agent:
 
 ```text
-research.agentbazaar.eth
-youtube.agentbazaar.eth
-email.agentbazaar.eth
+research.hirenym.eth
+youtube.hirenym.eth
+email.hirenym.eth
 ```
 
 Each name's text records (ENSIP-26) declare:
