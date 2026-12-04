@@ -1,6 +1,8 @@
 import type { ExtensionRun } from '../../../../packages/contracts/tasks.js';
 import { validateFills } from '../../../../packages/contracts/page.js';
-import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
+import type { PageSnapshot } from './page-fields.js';
+import type { ThumbnailTarget } from './tools/thumbnail.js';
+import { browserTools } from './tools.js';
 
 // The isolated world owns DOM references. Makers receive metadata and opaque IDs only.
 (() => {
@@ -24,6 +26,9 @@ import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
       .meta{font:11px/1.5 monospace;color:#4c6659;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
       .err{white-space:pre-wrap}.res{white-space:pre-wrap;background:#fff;border:1px solid #d8dfd2;border-radius:8px;padding:10px;max-height:240px;overflow:auto;font-size:13px}
       .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+      .tool{border-top:1px solid #d8dfd2;margin-top:12px;padding-top:10px}.tool summary{cursor:pointer;font-weight:bold}
+      .tool h3{font:inherit;font-weight:bold;margin:8px 0}.tool input[type=file]{width:100%;margin:8px 0}
+      .tool canvas{display:block;max-width:100%;height:auto;margin:8px 0}.tool pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
     </style>
     <div class="wrap" hidden>
       <div class="hd">HireNym <button data-x aria-label="Close HireNym">×</button></div>
@@ -33,13 +38,29 @@ import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
         <select data-skill aria-label="Agent capability"><option value="auto">Detect capability</option><option>email</option><option>video</option><option>research</option></select>
         <div class="row"><button data-route>Find best agent</button><button class="alt" data-scan>Scan page</button></div>
         <div class="meta" data-meta></div>
-        <div class="res" data-res hidden></div>
+        <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div></section>
         <div class="err" data-err role="status"></div>
         <div class="row" data-actions hidden>
           <button data-run disabled>Run task</button><button data-apply disabled>Apply to page</button>
           <button data-accept class="alt" disabled>Accept</button><button data-reject class="alt" disabled>Reject</button>
           <button data-copy class="alt" disabled>Copy</button>
         </div>
+        <details class="tool" data-tool="preview_description">
+          <summary>Preview description</summary>
+          <p>Read and copy the agent’s description without changing the page.</p>
+          <div data-description>Run a task to preview its description here.</div>
+        </details>
+        <details class="tool" data-tool="upload_thumbnail">
+          <summary>Upload thumbnail</summary>
+          <p>Choose an image to preview, then add it to this page’s upload field.</p>
+          <input type="file" data-thumbnail-file accept="image/png,image/jpeg,image/webp" aria-label="Choose thumbnail image">
+          <canvas data-thumbnail-preview hidden aria-label="Thumbnail preview"></canvas>
+          <div class="meta" data-thumbnail-info></div>
+          <div class="meta" data-thumbnail-destination></div>
+          <select data-thumbnail-target aria-label="Thumbnail destination" hidden></select>
+          <div class="row"><button data-thumbnail-apply disabled>Upload thumbnail</button><button class="alt" data-thumbnail-scan>Scan uploads</button></div>
+          <div data-thumbnail-status role="status"></div>
+        </details>
       </div>
     </div>`;
   document.documentElement.appendChild(host);
@@ -48,7 +69,86 @@ import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
   const metaEl = q('[data-meta]'), resEl = q('[data-res]'), wrapEl = q('.wrap');
   let snapshot: PageSnapshot | undefined, route: Route | undefined, run: ExtensionRun | undefined;
   let busy = false, applied = false, rated = false, websiteRequest: string | undefined;
+  let uploadTargets: ThumbnailTarget[] = [], uploadTarget: ThumbnailTarget | undefined;
+  let thumbnailFile: File | undefined, preparingThumbnail = false, thumbnailApplied = false, thumbnailVersion = 0;
   const setErr = (message: string) => { q('[data-err]').textContent = message; };
+  const thumbnailStatus = (message: string) => { q('[data-thumbnail-status]').textContent = message; };
+  function updateThumbnail() {
+    q<HTMLButtonElement>('[data-thumbnail-apply]').disabled = preparingThumbnail || !thumbnailFile || !uploadTarget || thumbnailApplied;
+    q('[data-thumbnail-destination]').textContent = uploadTarget
+      ? `Destination: ${uploadTarget.label}. This website may begin uploading as soon as you click Upload thumbnail.`
+      : uploadTargets.length ? 'More than one image field found. Choose the intended destination.'
+      : 'No image upload field found. Open the website’s upload editor, then Scan uploads.';
+  }
+  function scanUploads() {
+    uploadTargets = browserTools.uploadThumbnail.inspect();
+    uploadTarget = browserTools.uploadThumbnail.preferred(uploadTargets);
+    const select = q<HTMLSelectElement>('[data-thumbnail-target]');
+    select.replaceChildren(new Option('Choose image field…', ''));
+    uploadTargets.forEach((target, index) => select.add(new Option(target.label, String(index))));
+    select.hidden = !!uploadTarget || uploadTargets.length < 2;
+    select.value = uploadTarget ? String(uploadTargets.indexOf(uploadTarget)) : '';
+    thumbnailApplied = false;
+    updateThumbnail();
+  }
+  q<HTMLSelectElement>('[data-thumbnail-target]').onchange = () => {
+    const value = q<HTMLSelectElement>('[data-thumbnail-target]').value;
+    uploadTarget = value === '' ? undefined : uploadTargets[Number(value)];
+    thumbnailApplied = false; updateThumbnail();
+  };
+  q('[data-thumbnail-scan]').onclick = () => { scanUploads(); thumbnailStatus(''); };
+  q<HTMLDetailsElement>('[data-tool="upload_thumbnail"]').ontoggle = () => {
+    if (q<HTMLDetailsElement>('[data-tool="upload_thumbnail"]').open) scanUploads();
+  };
+  q<HTMLInputElement>('[data-thumbnail-file]').onchange = async () => {
+    const version = ++thumbnailVersion;
+    const file = q<HTMLInputElement>('[data-thumbnail-file]').files?.[0];
+    thumbnailFile = undefined; thumbnailApplied = false;
+    q('[data-thumbnail-preview]').hidden = true; q('[data-thumbnail-info]').textContent = '';
+    thumbnailStatus(''); preparingThumbnail = !!file; updateThumbnail();
+    if (!file) return;
+    try {
+      const bitmap = await browserTools.uploadThumbnail.prepare(file);
+      try {
+        if (version !== thumbnailVersion) return;
+        const canvas = q<HTMLCanvasElement>('[data-thumbnail-preview]');
+        const scale = Math.min(1, 300 / bitmap.width, 200 / bitmap.height);
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        canvas.hidden = false;
+        q('[data-thumbnail-info]').textContent = `${file.name} · ${bitmap.width}×${bitmap.height} · ${Math.ceil(file.size / 1024)} KB`;
+        thumbnailFile = file; scanUploads();
+        thumbnailStatus('Preview ready. Click Upload thumbnail to fill the website’s upload field.');
+      } finally { bitmap.close(); }
+    } catch (error) {
+      if (version === thumbnailVersion) thumbnailStatus(error instanceof Error ? error.message : 'Could not read this image.');
+    } finally {
+      if (version === thumbnailVersion) { preparingThumbnail = false; updateThumbnail(); }
+    }
+  };
+  q('[data-thumbnail-apply]').onclick = () => {
+    if (!uploadTarget || !thumbnailFile || preparingThumbnail || thumbnailApplied) return;
+    try {
+      const label = browserTools.uploadThumbnail.execute(uploadTarget, thumbnailFile);
+      thumbnailApplied = true; updateThumbnail();
+      thumbnailStatus(`Added ${thumbnailFile.name} to ${label}. Check the website for upload progress.`);
+    } catch (error) { thumbnailStatus(error instanceof Error ? error.message : 'Could not add the image to this page.'); }
+  };
+  function showDescriptions() {
+    const container = q('[data-description]');
+    container.replaceChildren();
+    if (!run || !snapshot) { container.textContent = 'Run a task to preview its description here.'; return; }
+    for (const preview of browserTools.previewDescription.execute(run, snapshot.page)) {
+      const title = document.createElement('h3'), text = document.createElement('pre'), copy = document.createElement('button');
+      title.textContent = preview.label; text.textContent = preview.text; copy.textContent = 'Copy description';
+      copy.className = 'alt';
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(preview.text); copy.textContent = 'Copied'; }
+        catch { copy.textContent = 'Select the text above to copy'; }
+      };
+      container.append(title, text, copy);
+    }
+  }
   function updateActions() {
     q('[data-actions]').hidden = !route;
     for (const action of ['route', 'scan']) q<HTMLButtonElement>(`[data-${action}]`).disabled = busy;
@@ -60,11 +160,12 @@ import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
   }
   function reset() {
     route = undefined; run = undefined; applied = false; rated = false;
-    resEl.hidden = true; metaEl.textContent = ''; setErr(''); updateActions();
+    resEl.hidden = true; q('[data-fill-heading]').hidden = true; metaEl.textContent = ''; setErr(''); updateActions(); showDescriptions();
   }
   function scan() {
     reset();
-    snapshot = capturePage();
+    snapshot = browserTools.fillForm.inspect();
+    scanUploads();
     const fields = snapshot.page.fields;
     q('[data-context]').textContent = `${snapshot.page.title}\n${fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found. Open an editor, then scan again.'}\nPage labels and format are shared for this task. Existing field values stay here.`;
   }
@@ -106,12 +207,14 @@ import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
       });
       output.fills = validateFills(output.fills ?? [], snapshot.page);
       run = output;
+      showDescriptions();
       resEl.textContent = output.fills.length ? output.fills.map(fill => {
         const field = snapshot!.page.fields.find(field => field.id === fill.fieldId)!;
         const value = field.options?.find(option => option.value === fill.value)?.label ?? fill.value;
         return `${field.label}\n${value}`;
       }).join('\n\n') : output.result;
       resEl.hidden = false;
+      q('[data-fill-heading]').hidden = false;
       setErr(output.fills.length ? `${output.fills.length} field changes ready. Review above, then Apply to page.`
         : 'The agent proposed no field changes. You can copy its result or try another task.');
     } catch (error) { setErr(error instanceof Error ? error.message : 'Run failed.'); }
@@ -120,7 +223,7 @@ import { applyFills, capturePage, type PageSnapshot } from './page-fields.js';
   q('[data-apply]').onclick = () => {
     if (!run?.fills?.length || !snapshot || applied) return;
     try {
-      const filled = applyFills(snapshot, run.fills);
+      const filled = browserTools.fillForm.execute(snapshot, run.fills);
       applied = true; updateActions(); setErr(`Filled: ${filled.join(', ')}`);
       finishWebsite({ result: run.result, fields: run.fields, fills: run.fills, filled, agent: run.name });
     } catch (error) { setErr(error instanceof Error ? error.message : 'Could not apply these changes.'); }
