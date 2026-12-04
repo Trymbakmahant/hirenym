@@ -17,11 +17,14 @@ apply.onclick = () => {
   el<HTMLInputElement>('title').value = draft.title;
   el<HTMLTextAreaElement>('description').value = draft.description;
 };
+
 el('ask').onclick = async () => {
-  const provider = (window as Window & { hirenym?: {request(task:string):Promise<string>} }).hirenym;
+  const provider = (window as Window & { hirenym?: { request(task:string):Promise<{result:string;fields?:Record<string,string>;agent?:string}> } }).hirenym;
   const answer = el('answer');
-  if (!provider) { answer.textContent = 'Enable this tab from the HireNym popup first.'; return; }
-  answer.textContent = 'Waiting for your review in the console...';
-  try { answer.textContent = await provider.request(brief.value); }
-  catch (e) { answer.textContent = e instanceof Error ? e.message : 'Request failed.'; }
+  if (!provider) { answer.textContent = 'Open the HireNym panel with ⌘⇧Y, or click the extension icon → Open agent panel.'; return; }
+  answer.textContent = 'Review and run the task in the HireNym panel, then choose Apply to page.';
+  try {
+    const payload = await provider.request(brief.value);
+    answer.textContent = `${payload.agent ? `Agent: ${payload.agent}\n` : ''}${payload.result}`;
+  } catch (e) { answer.textContent = e instanceof Error ? e.message : 'Request failed.'; }
 };
