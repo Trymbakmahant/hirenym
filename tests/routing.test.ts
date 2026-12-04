@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { Directory } from '../apps/registry/directory.js';
 import { publicIP } from '../apps/registry/dispatch.js';
-import { classify, selectAgent } from '../packages/contracts/tasks.js';
+import { classify, localSkill, selectAgent } from '../packages/contracts/tasks.js';
 import { taskAgent } from '../sponsors/ensv2.js';
 import { legacyFills, parsePageContext, validateFills, type PageContext } from '../packages/contracts/page.js';
 
@@ -44,6 +44,17 @@ test('page metadata informs ambiguous routing, while an explicit task wins', () 
   assert.equal(classify('write a description', page), 'video');
   assert.equal(classify('research ENS', page), 'research');
   assert.equal(classify('draft an email', page), 'email');
+  assert.equal(classify('Summarize this page', page), 'notes');
+  assert.equal(classify('Generate a thumbnail of a robot', page), 'thumbnail');
+  assert.equal(localSkill(classify('Write a video description', page)), 'form');
+});
+test('real local agents use a separate three-agent directory', () => {
+  const db = new DatabaseSync(':memory:');
+  const directory = new Directory(db, true, true);
+  const agents = directory.list('user');
+  assert.deepEqual(agents.map(agent => agent.skill), ['form', 'notes', 'thumbnail']);
+  assert.ok(agents.every(agent => agent.endpoint.startsWith('http://127.0.0.1:4175/agents/')));
+  db.close();
 });
 test('page context is bounded and strips values and arbitrary page properties', () => {
   assert.deepEqual(parsePageContext({ ...page, html: '<input>', cookies: 'private',

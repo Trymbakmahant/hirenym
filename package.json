@@ -12,6 +12,10 @@
     "check": "tsc --noEmit",
     "registry": "node --env-file-if-exists=.env dist/apps/registry/server.js",
     "maker": "node dist/services/example-maker/server.js",
+    "agents": "node --env-file-if-exists=.env dist/services/local-agents/server.js",
+    "agents:up": "npm run build && node --env-file-if-exists=.env dist/scripts/local-agents.js up",
+    "agents:down": "node dist/scripts/local-agents.js down",
+    "agents:status": "node dist/scripts/local-agents.js status",
     "test": "npm run build && node --test dist/tests/*.test.js"
   },
   "dependencies": {

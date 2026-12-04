@@ -2,7 +2,7 @@
 // Uses a temporary Chrome profile; never opens or changes the user's browser profile.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 
@@ -55,12 +55,14 @@ try {
     if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
     return result.result.value;
   }
-  async function wait(session, expression) {
-    for (let i = 0; i < 100; i++) {
+  async function wait(session, expression, timeout = 10000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
       if (await evaluate(session, `Boolean(${expression})`)) return;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    throw Error(`Timed out waiting for ${expression}`);
+    const status = await evaluate(session, `document.querySelector('#hirenym-host')?.shadowRoot?.querySelector('[data-err]')?.textContent`);
+    throw Error(`Timed out waiting for ${expression}. Panel status: ${status || '(none)'}`);
   }
   const { id } = await call('Extensions.loadUnpacked', { path: resolve('apps/extension/dist') });
   const maker = await page('http://127.0.0.1:4174/');
@@ -95,6 +97,49 @@ try {
     }
   });
   await call('Network.enable', { maxPostDataSize: 65536 }, worker);
+  if (process.argv.includes('--local-agents')) {
+    if (!process.argv.includes('--image-only')) {
+      await evaluate(maker, `${field('[data-skill]')}.value = 'form'; ${field('[data-task]')}.value = 'Write a short title and description for a beginner video explaining ENS names.'; ${field('[data-route]')}.click()`);
+      await wait(maker, `!${field('[data-run]')}.disabled`);
+      assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /form.local.demo/);
+      await evaluate(maker, `${field('[data-run]')}.click()`);
+      await wait(maker, `!${field('[data-apply]')}.disabled`, 180000);
+      assert.equal(await evaluate(maker, `document.querySelector('#title').value`), '');
+      await evaluate(maker, `${field('[data-apply]')}.click()`);
+      assert.ok(await evaluate(maker, `document.querySelector('#title').value.length > 0`));
+      assert.ok(await evaluate(maker, `document.querySelector('#description').value.length > 0`));
+      console.log('Real Ollama form generation → validated preview → page fill passed.');
+      await evaluate(maker, `
+        window.titleBeforeNotes = document.querySelector('#title').value;
+        document.body.insertAdjacentHTML('beforeend', '<article id="notes-source"><h1>ENS guide</h1><p>ENS maps human-readable names to blockchain addresses. Names can also publish text records pointing to an agent endpoint. HireNym uses these records to find makers. Reputation comes from completed-job feedback.</p><textarea aria-label="Private draft">PRIVATE-NOTES-CONTROL</textarea><p hidden>HIDDEN-NOTES-TEXT</p></article>');
+        ${field('[data-skill]')}.value = 'notes'; ${field('[data-task]')}.value = 'Summarize this page in three short notes.'; ${field('[data-route]')}.click();
+      `);
+      await wait(maker, `!${field('[data-run]')}.disabled`);
+      await evaluate(maker, `${field('[data-run]')}.click()`);
+      await wait(maker, `${field('[data-err]')}.textContent.includes('Notes ready')`, 180000);
+      assert.match(await evaluate(maker, `${field('[data-res]')}.textContent`), /ENS/i);
+      assert.equal(await evaluate(maker, `document.querySelector('#title').value === window.titleBeforeNotes`), true);
+      assert.equal(await evaluate(maker, `${field('[data-apply]')}.disabled`), true);
+      const excerpt = requests.at(-1).page.content;
+      assert.match(excerpt, /human-readable names/);
+      assert.ok(!excerpt.includes('PRIVATE-NOTES-CONTROL') && !excerpt.includes('HIDDEN-NOTES-TEXT'));
+      console.log('Real Ollama page notes passed; hidden text and editable values were excluded, and no fields changed.');
+    }
+    if (!process.argv.includes('--text-only')) {
+      await evaluate(maker, `${field('[data-skill]')}.value = 'thumbnail'; ${field('[data-task]')}.value = 'Create a thumbnail of a friendly green robot painting, bold shapes, dark background, wide composition, no lettering.'; ${field('[data-route]')}.click()`);
+      await wait(maker, `!${field('[data-run]')}.disabled`);
+      assert.match(await evaluate(maker, `${field('[data-err]')}.textContent`), /Pollinations/);
+      await evaluate(maker, `${field('[data-run]')}.click()`);
+      await wait(maker, `${field('[data-err]')}.textContent.includes('Image ready') && !${field('[data-thumbnail-preview]')}.hidden`, 180000);
+      assert.equal(await evaluate(maker, `document.querySelector('#thumbnail').files.length`), 0);
+      const preview = await evaluate(maker, `${field('[data-thumbnail-preview]')}.toDataURL('image/png').split(',')[1]`);
+      await writeFile('.data/generated-thumbnail-preview.png', Buffer.from(preview, 'base64'));
+      await evaluate(maker, `${field('[data-thumbnail-apply]')}.click()`);
+      assert.equal(await evaluate(maker, `document.querySelector('#thumbnail').files[0].type`), 'image/jpeg');
+      await wait(maker, `document.querySelector('#thumbnail-preview').naturalWidth > 0`);
+      console.log('Real free thumbnail generation → extension preview → explicit upload handoff passed.');
+    }
+  } else {
   assert.equal(await evaluate(maker, `${field('[data-target]')} === null`), true);
   await evaluate(maker, `${field('[data-task]')}.value = 'Write a description about ENS'; ${field('[data-route]')}.click()`);
   await wait(maker, `!${field('[data-run]')}.disabled`);
@@ -245,6 +290,7 @@ try {
   assert.equal(await evaluate(maker, `${field('[data-thumbnail-apply]')}.disabled`), true);
   assert.equal(requests.length, runCount);
   console.log('Description preview leaves fields unchanged. Thumbnail preview, explicit upload, destination matching, format validation and stale-field guards passed without agent requests.');
+  }
 
   // Verify activation also works on the dashboard, which previously returned early.
   const dashboard = await page('http://127.0.0.1:4173/dashboard');
