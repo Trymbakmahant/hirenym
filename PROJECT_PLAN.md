@@ -23,8 +23,11 @@ The landing page serves static HTML/CSS; the dashboard and popup use Beautiful
 UI patterns and UI SDK controls. Payments and wallet funding are deferred.
 See the [README](README.md) for the current source layout and demo steps.
 The [page-aware agent contract](docs/page-agents.md) describes discovery,
-generation, validation and Apply. Seed agents currently demonstrate it with
-local templates; intelligent copy generation requires a model-backed maker.
+generation, validation and Apply. `npm run demo` retains deterministic templates.
+The [real local agent stack](docs/local-agents.md) adds form filling and page
+notes through Ollama, plus thumbnail generation through the free, rate-limited
+Pollinations Classic API. `npm run agents:up` starts those services in the
+background; `.demo` identities remain separate from live ENS registration.
 
 ## Why This Idea
 

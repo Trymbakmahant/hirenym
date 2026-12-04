@@ -22,11 +22,19 @@ logic inside it. Do not import a server credential into an extension bundle.
 | `apps/extension/` | ZeniWallet-style Vite/MV3 multi-entry build: React popup, worker, isolated content bridge, MAIN-world provider. No wallet code. |
 | `apps/registry/` | Static landing (no JS), dashboard, SQLite directory, consent-gated dispatch and analytics. |
 | `services/example-maker/` | Runnable email, video and research templates behind a common task endpoint; no model key. Also hosts the example caller website. |
+| `services/local-agents/` | Real form and page-notes agents using local Ollama, plus a thumbnail agent using the free Pollinations Classic API. |
 | `packages/contracts/` | Shared TypeScript agent metadata. |
 | `docs/payments.md` | Planned Hedera checkout: parties, consent, settlement and failure handling. |
 | `dist/` | Generated runtime files. Edit the TypeScript sources, not this directory. |
 
 ## Try it locally
+
+For **real AI agents**, see [local agent setup](docs/local-agents.md). Install
+Ollama, run `ollama pull qwen2.5:1.5b`, then `npm run agents:up`.
+This starts the registry, three agents and demo in the background.
+Use `npm run agents:status` and `npm run agents:down` to inspect or stop them.
+
+For the **deterministic template sandbox**:
 
 Use Node 22.13+ and run `npm ci` then `npm run build`. In separate terminals
 run `npm run demo` and `npm run maker`. Open `http://127.0.0.1:4173` for the
@@ -42,9 +50,10 @@ run it, then review the proposed values and **Apply to page** to fill them toget
 There is no destination dropdown. Accept or reject the run to update its ranking.
 If you open a new editor, click **Scan page** before generating another result.
 The panel also offers **Preview description** to read/copy generated descriptions
-without applying them, and **Upload thumbnail** to preview a local PNG/JPEG/WebP
-and add it to a detected image-upload field. The demo has a thumbnail input to try
-this. Image generation is not connected yet.
+without applying them, and **Upload thumbnail** to preview a local or generated
+PNG/JPEG/WebP and add it to a detected image-upload field. In the real-agent stack,
+choose **Generate thumbnail** to produce an image, or **Page notes** to summarize
+the current page. The demo has a thumbnail input to try the upload handoff.
 The popup shows the actual assigned shortcut
 and links to `chrome://extensions/shortcuts` if Chrome has left it unassigned.
 After rebuilding, reload HireNym in `chrome://extensions` and refresh the website.

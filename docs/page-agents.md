@@ -145,7 +145,15 @@ The demo website displays a local preview without uploading the file anywhere.
 Drop-only widgets without a native file input and specialized upload components
 need site adapters.
 
-Thumbnail **generation** is separate from the upload tool. No image-generation
-provider, image API key or remote-image fetch is wired in this version. A future
-image agent should supply a validated image artifact to the same preview/approval
-step before the browser tool uses it.
+Thumbnail **generation** is separate from the upload tool. The real local-agent
+stack now includes a Pollinations Classic adapter that supplies a bounded JPEG
+artifact to the same preview/approval step. Generated images can be saved or
+uploaded. See [local agent setup](local-agents.md) for the free service's limits.
+
+The Page notes agent adds an optional `page.content` excerpt (at most 12,000
+characters) when explicitly selected, or when the task is classified as a
+summary/notes request. It reads visible article/main text, excludes controls,
+editable values and navigation, and displays the character count before Run.
+Notes are displayed as text and always return `fills: []`. Form tasks do not
+capture page body text. The image agent uses only the explicit prompt, not the
+page excerpt.
