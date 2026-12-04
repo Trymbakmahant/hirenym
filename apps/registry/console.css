@@ -1,0 +1,4 @@
+.pixel-grid{display:inline-grid;grid-template-columns:repeat(3,4px);gap:2px;margin-right:.65rem}.pixel-grid i{width:4px;height:4px;background:currentColor;opacity:.25}
+@media(prefers-reduced-motion:no-preference){.pixel-grid i{animation:pulse .65s ease-in-out infinite}@keyframes pulse{50%{opacity:1}}}
+ui-toggle button[aria-pressed=true]{background:var(--accent);box-shadow:inset 3px 0 var(--ink)}
+.route{margin-top:1rem;padding:1rem;background:#f1f4df;border:1px solid #b7c39d;border-left:4px solid var(--ink)}.route meter{accent-color:var(--ink)}
