@@ -115,3 +115,37 @@ Closed shadow roots, iframe editors, canvas editors and specialized rich editors
 may not be supported. Complex framework editors need site adapters; detecting a
 contenteditable element alone does not guarantee that an application will persist
 its changes.
+
+## Browser tools
+
+The registry chooses an agent; the maker generates data; the extension executes
+browser actions after the user's click. `apps/extension/src/content/tools.ts`
+registers the current tools. A maker cannot send JavaScript or arbitrary selectors
+to execute in the user's browser.
+
+| Tool | Implementation under `apps/extension/src/content/` | Behavior |
+| --- | --- | --- |
+| `fill_form` | `page-fields.ts` | Detect fields, snapshot their state, validate and apply generated values after review. |
+| `preview_description` | `tools/description.ts` | Extract description/body/multiline results for a separate readable preview and Copy button. Does not edit the page. |
+| `upload_thumbnail` | `tools/thumbnail.ts` | Detect native image-upload inputs, validate and preview a user-selected image, then provide it to the website on Upload. |
+
+The thumbnail tool takes a local PNG, JPEG or WebP (up to 10 MB / 40 megapixels).
+It decodes the image and renders a canvas preview before enabling Upload.
+The image is not sent to the HireNym registry or maker service. A single matching
+upload or a uniquely labeled thumbnail input is selected automatically. If the
+destination is ambiguous, the panel asks which image field to use. Native inputs
+hidden behind custom upload buttons and inputs in open shadow roots are supported.
+Fields that change after selection require a new scan.
+
+On Upload, the tool assigns a `FileList` to the original input using `DataTransfer`
+and dispatches input/change events. That can immediately start the website's own
+upload. HireNym reports the handoff, not upload completion; the website controls
+network transfer, progress and validation. It does not click Publish or Submit.
+The demo website displays a local preview without uploading the file anywhere.
+Drop-only widgets without a native file input and specialized upload components
+need site adapters.
+
+Thumbnail **generation** is separate from the upload tool. No image-generation
+provider, image API key or remote-image fetch is wired in this version. A future
+image agent should supply a validated image artifact to the same preview/approval
+step before the browser tool uses it.

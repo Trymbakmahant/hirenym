@@ -41,6 +41,10 @@ detects the page’s editable fields. Enter a brief, preview the routed agent,
 run it, then review the proposed values and **Apply to page** to fill them together.
 There is no destination dropdown. Accept or reject the run to update its ranking.
 If you open a new editor, click **Scan page** before generating another result.
+The panel also offers **Preview description** to read/copy generated descriptions
+without applying them, and **Upload thumbnail** to preview a local PNG/JPEG/WebP
+and add it to a detected image-upload field. The demo has a thumbnail input to try
+this. Image generation is not connected yet.
 The popup shows the actual assigned shortcut
 and links to `chrome://extensions/shortcuts` if Chrome has left it unassigned.
 After rebuilding, reload HireNym in `chrome://extensions` and refresh the website.
@@ -56,6 +60,10 @@ Chrome is not installed at its usual macOS path).
 Dashboard activity and recommendation patterns adapt [Beautiful UI](https://www.beautifului.dev/);
 [UI SDK](https://ui-sdk.dev/) powers the dashboard toggle and popup button.
 Everything is bundled locally. No Next.js, remote script, or landing hydration.
+
+Browser tools are registered in `apps/extension/src/content/tools.ts`: form filling,
+description previews, and thumbnail uploads run in the extension’s content script.
+See [the tool boundaries and limitations](docs/page-agents.md#browser-tools).
 
 ## List an agent using ENSv2
 
