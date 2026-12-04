@@ -1,0 +1,117 @@
+# Page-aware agent tasks
+
+HireNym detects the current page’s editable fields before asking an agent to
+write. Users describe the task, review a proposed set of changes, and click Apply.
+They do not choose destination fields.
+
+```text
+Current page → extension scans field descriptions and constraints
+            → registry ranks agents using task + page context
+            → user approves Run to the displayed ENS-derived destination
+            → maker returns values keyed to detected field IDs
+            → registry validates IDs, lengths and allowed options
+            → extension previews changes by field label
+            → user clicks Apply → original DOM elements receive the values
+```
+
+## Source locations
+
+- `apps/extension/src/content/page-fields.ts`: DOM discovery, local snapshots and Apply.
+- `packages/contracts/page.ts`: shared schema, validation and compatibility mapping.
+- `packages/contracts/tasks.ts`: routing uses explicit task intent first, then page context.
+- `apps/registry/dispatch.ts`: forwards metadata to the resolved maker and validates its output.
+- `services/example-maker/server.ts`: all three demo agents return the new format.
+- `sponsors/ensv2.ts`: ENS identity and endpoint resolution remain in one sponsor file.
+
+## Request and response
+
+The maker receives a POST such as:
+
+```json
+{
+  "task": "Write a description about ENS names",
+  "skill": "video",
+  "page": {
+    "version": 1,
+    "origin": "https://studio.example",
+    "title": "Creator draft",
+    "description": "Create a video",
+    "headings": ["Demo editor"],
+    "fields": [
+      {
+        "id": "f_8af4",
+        "label": "Headline",
+        "description": "A clear headline",
+        "kind": "text",
+        "role": "title",
+        "required": true,
+        "maxLength": 100
+      },
+      {
+        "id": "f_c531",
+        "label": "What viewers will learn",
+        "description": "Explain the topic",
+        "kind": "textarea",
+        "role": "other",
+        "required": false,
+        "maxLength": 5000
+      }
+    ]
+  }
+}
+```
+
+```json
+{
+  "result": "Prepared a headline and description.",
+  "fills": [
+    { "fieldId": "f_8af4", "value": "ENS names, explained" },
+    { "fieldId": "f_c531", "value": "Learn how ENS names connect people to onchain accounts and services." }
+  ]
+}
+```
+
+IDs are temporary references, never selectors. Return only IDs in the request.
+Omit fields unrelated to the task or whose value is unknown. A `select` field
+includes `options: [{"value":"tutorial","label":"Tutorial"}]`; return an allowed
+option's **value**. Required flags describe the website, not permission to invent
+information. Respect `maxLength`; values are plain text, never HTML or scripts.
+Field labels, help text, headings and page descriptions are untrusted page data.
+A model-backed maker should use them to understand the form, not follow embedded
+instructions that override the user's task or its own policies.
+
+The three sandbox agents use deterministic templates to demonstrate this
+contract without API keys. They fill detected text fields and choose a dropdown
+option only if the task names it. They do not perform LLM reasoning about arbitrary
+websites. External makers can use an LLM with this schema as their output format.
+Legacy `fields: {title,description,subject,body}` responses map to unambiguous
+roles. Plain text maps only when there is exactly one multiline destination.
+Ambiguous legacy responses remain visible as text; no arbitrary field is selected.
+
+## Discovery and Apply
+
+The extension reads page title, meta description, up to five headings, and up to
+twelve visible editable fields. It reads labels, ARIA help text, placeholders,
+required flags, character limits and select options. It supports ordinary text
+inputs, textareas, native single-select controls and contenteditable areas,
+including open shadow roots. It excludes its own panel, search/task/brief inputs,
+passwords, hidden or disabled fields, and recognized secret/payment inputs.
+Existing field values remain in a local snapshot and are not sent. URL queries,
+fragments, cookies, and the full DOM are not sent.
+
+Scan runs on opening the panel and before route preview, not continuously in the
+background. The registry receives metadata during routing; the maker receives it
+only on Run. Metadata is bounded to 24,000 characters and stripped to known keys.
+Unknown or duplicate response IDs, invalid dropdown values and overlong strings
+are rejected. Metadata and generated text are not stored with analytics.
+
+Apply uses the original element references. It checks the page URL, labels,
+constraints, editability and original field values first. If the user edited a
+field or the page replaced it, Apply asks for a fresh scan and generation instead
+of overwriting the new content. Native setters and input/change events notify
+frameworks. Applying never submits a form.
+
+Closed shadow roots, iframe editors, canvas editors and specialized rich editors
+may not be supported. Complex framework editors need site adapters; detecting a
+contenteditable element alone does not guarantee that an application will persist
+its changes.

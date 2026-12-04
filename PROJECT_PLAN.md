@@ -12,14 +12,19 @@ HireNym lets makers list agents by ENS name and users put their work into a brow
 ## Current MVP implementation
 
 The current build focuses on directory registration, website invocation and
-ranked dispatch. The ZeniWallet-style extension exposes a one-request provider
-after the user enables a website; the dashboard shows the matching maker and
-destination before dispatch. ENS supplies the maker identity and capability,
+ranked dispatch. The ZeniWallet-style extension opens an in-page panel with
+⌘⇧Y, detects editable fields, and sends bounded page and field metadata with
+the user's task. Makers return proposed values keyed to those exact fields;
+the user reviews them and applies them together without choosing destinations.
+The panel shows the matching maker and destination before dispatch. ENS supplies the maker identity and capability,
 while HireNym calculates reputation from requester feedback. Use the sandbox
 to demonstrate routing without representing local names as ENS registrations.
 The landing page serves static HTML/CSS; the dashboard and popup use Beautiful
 UI patterns and UI SDK controls. Payments and wallet funding are deferred.
 See the [README](README.md) for the current source layout and demo steps.
+The [page-aware agent contract](docs/page-agents.md) describes discovery,
+generation, validation and Apply. Seed agents currently demonstrate it with
+local templates; intelligent copy generation requires a model-backed maker.
 
 ## Why This Idea
 

@@ -35,14 +35,24 @@ they are templates, not live ENS registrations. Try an email brief, reject
 the result, then preview again to see the other email agent move ahead.
 
 In `chrome://extensions`, enable Developer mode and load **`apps/extension/dist`**
-unpacked. Open `http://127.0.0.1:4174`, click the toolbar popup and **Enable on
-this page**. Enter a brief and click **Ask HireNym**. Inspect the proposed maker
-in the new console tab, approve the run, then explicitly share the result
-back. A website can use `await window.hirenym.request("Draft an email reply")`
-after enablement. A grant is for one request from that document, expires in
-five minutes, and does not grant the site access to other tabs.
+unpacked. On any web page press **⌘⇧Y** (Mac) or **Ctrl+Shift+Y** to open the
+HireNym panel, or click the toolbar popup → **Open agent panel**. The extension
+detects the page’s editable fields. Enter a brief, preview the routed agent,
+run it, then review the proposed values and **Apply to page** to fill them together.
+There is no destination dropdown. Accept or reject the run to update its ranking.
+If you open a new editor, click **Scan page** before generating another result.
+The popup shows the actual assigned shortcut
+and links to `chrome://extensions/shortcuts` if Chrome has left it unassigned.
+After rebuilding, reload HireNym in `chrome://extensions` and refresh the website.
+Chrome internal pages and the Chrome Web Store do not allow the panel.
+`window.hirenym.request("Draft an email reply")` opens the same review flow and
+resolves with the agent payload after **Apply to page**. Requests to the local
+registry go through the extension worker so website CORS policies do not block them.
 
 `npm test` type-checks, rebuilds both UIs and tests the integration boundaries.
+With the demo services running, `node scripts/check-extension.mjs` checks the
+built extension in a temporary headless Chrome profile (set `CHROME_BINARY` if
+Chrome is not installed at its usual macOS path).
 Dashboard activity and recommendation patterns adapt [Beautiful UI](https://www.beautifului.dev/);
 [UI SDK](https://ui-sdk.dev/) powers the dashboard toggle and popup button.
 Everything is bundled locally. No Next.js, remote script, or landing hydration.
@@ -66,13 +76,15 @@ Everything is bundled locally. No Next.js, remote script, or landing hydration.
    submitting the form gives no ownership rights. Control of the ENS records
    determines where the listing points.
 5. **User:** Ask for a route. The router filters enabled listings by skill
-   (keyword detection, or manual selection), then sorts by
+   (task keywords, detected page context, or manual selection), then sorts by
    `(accepted + 1) / (accepted + rejected + 2)`, breaking ties by name.
    It re-resolves the winner before preview and dispatch. If a capability,
    destination or winner changes, the user must preview again.
-6. **Maker protocol:** Accept `POST` JSON `{"task":"...","skill":"email"}` at
+6. **Maker protocol:** Accept `POST` JSON `{"task":"...","skill":"email","page":{...}}` at
    the advertised same-origin path on public HTTPS port 443. Return HTTP 200
-   and `{"result":"text"}` (up to 16,000 characters within 32 KiB). No redirects.
+   and `{"result":"text","fills":[{"fieldId":"f_...","value":"..."}]}`.
+   `page` is optional for dashboard clients. See the [page-aware agent contract](docs/page-agents.md).
+   Responses are limited to 16,000 result characters within 32 KiB. No redirects.
    The server pins a checked public address and sends no user cookies to makers.
 7. **Analytics:** Count successful calls and one optional verdict per job from
    its requesting session. There is no public log of task text. Managing a
