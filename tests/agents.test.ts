@@ -36,6 +36,22 @@ test('notes require captured page text and return no form changes', async t => {
   assert.match(result.result, /Names map to addresses/);
   assert.deepEqual(result.fills, []);
 });
+test('notes preserve usable bullets when the model exceeds the display limits', async t => {
+  const notes: unknown[] = [null, '   ', 'x'.repeat(601), 'two', 'three', 'four', 'five', 'six', 'seven'];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    message: { content: JSON.stringify({ title: 'T'.repeat(161), notes }) }
+  }));
+  const context = { ...page, content: 'Visible page text.' };
+  const { result, fills } = await pageNotes('Summarize', context);
+  const [title, bullets] = result.split('\n\n');
+  assert.equal(title.length, 160);
+  assert.equal(bullets.split('\n').length, 6);
+  assert.equal(bullets.split('\n')[0].slice(2).length, 600);
+  assert.ok(bullets.endsWith('six'));
+  assert.deepEqual(fills, []);
+  notes.splice(0, notes.length, null, '   ');
+  await assert.rejects(() => pageNotes('Summarize', context), /no readable bullet points/);
+});
 test('missing model and free image quota errors remain actionable', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'missing model' }, { status: 404 }));
   await assert.rejects(() => fillForm('Write a title', page), /ollama pull/);
@@ -44,6 +60,22 @@ test('missing model and free image quota errors remain actionable', async t => {
   t.mock.method(globalThis, 'fetch', async () => { count++; return Response.json({ error: 'limit' }, { status: 402 }); });
   await assert.rejects(() => generateThumbnail('A green robot'), /No payment was made/);
   assert.equal(count, 1);
+});
+test('thumbnail agent retries a temporary outage with the same prompt and seed', async t => {
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    urls.push(url.href);
+    return urls.length === 1 ? new Response(null, { status: 503, headers: { 'Retry-After': '0' } })
+      : new Response(new Uint8Array([0xff, 0xd8, 0xff, 0]), { headers: { 'Content-Type': 'image/jpeg' } });
+  });
+  assert.ok((await generateThumbnail('A green robot')).image);
+  assert.equal(urls.length, 2);
+  assert.equal(urls[0], urls[1]);
+});
+test('thumbnail agent does not retry ahead of a long provider cooldown', async t => {
+  const stub = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503, headers: { 'Retry-After': '900' } }));
+  await assert.rejects(generateThumbnail('A green robot'), /Retry in 900s/);
+  assert.equal(stub.mock.callCount(), 1);
 });
 test('thumbnail provider sends only the explicit prompt and bounds returned image bytes', async t => {
   t.mock.method(globalThis, 'fetch', async (url: URL) => {
