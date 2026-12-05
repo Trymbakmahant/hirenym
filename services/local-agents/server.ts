@@ -66,7 +66,13 @@ createServer(async (req, res) => {
     return process.env.HIREPROS_ENS_NAME;
   };
   try {
-    if (req.headers.host !== '127.0.0.1:4175') return reply(403, { error: 'Unexpected host.' });
+    // DNS-rebinding guard: loopback only by default. A public hostname may be opted in
+    // with HIREPROS_PUBLIC_HOST for the tunneled live demo (cloudflared/ngrok), where the
+    // tunnel itself terminates TLS and forwards with its own Host header.
+    const publicHost = process.env.HIREPROS_PUBLIC_HOST;
+    if (req.headers.host !== '127.0.0.1:4175' && (!publicHost || req.headers.host !== publicHost)) {
+      return reply(403, { error: 'Unexpected host.' });
+    }
     if (req.method === 'GET' && req.url === '/health') return reply(200, {
       service: 'hirepros-local-agents', text: await modelStatus(),
       agents: Object.keys(agents), imageProvider: 'Pollinations Classic (free, rate-limited)'
