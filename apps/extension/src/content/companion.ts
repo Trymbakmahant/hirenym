@@ -11,7 +11,7 @@ const messages = {
 export type Step = keyof typeof messages;
 
 export const companionMarkup = `
-  <button class="bot" data-bot type="button" aria-label="Open HirePros assistant" aria-controls="hp-panel" aria-expanded="false">
+  <button class="bot" data-bot type="button" aria-label="Open HirePros assistant" aria-controls="hp-panel" aria-expanded="false" hidden>
     <svg viewBox="0 0 48 48" aria-hidden="true" fill="none">
       <path d="M24 15V8" stroke="#294838" stroke-width="3"/><circle cx="24" cy="7" r="4" fill="#ef9477"/>
       <rect x="4" y="21" width="40" height="13" rx="5" fill="#96ad75"/>

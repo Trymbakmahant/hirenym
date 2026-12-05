@@ -1,3 +1,5 @@
+import { walletBalance, walletForget, walletLock, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
+
 async function openPanel(tab?: chrome.tabs.Tab) {
   const [target] = tab ? [tab] : await chrome.tabs.query({ active: true, currentWindow: true });
   if (!target?.id || (target.url && !/^https?:\/\//.test(target.url))) {
@@ -39,6 +41,23 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg.kind === 'open-panel') {
     void openPanel().then(() => respond({ ok: true }), error => respond({ error: message(error) }));
+    return true;
+  }
+  // Wallet operations run only here in the worker: keys never enter a content script.
+  if (msg.kind === 'wallet') {
+    void (async () => {
+      switch (msg.op) {
+        case 'status': return respond({ data: await walletStatus() });
+        case 'balance': return respond({ data: await walletBalance() });
+        case 'setup': return respond({ data: await walletSetup(String(msg.accountId ?? ''), String(msg.privateKey ?? ''), String(msg.passcode ?? '')) });
+        case 'unlock': return respond({ data: await walletUnlock(String(msg.passcode ?? '')) });
+        case 'lock': return respond({ data: await walletLock() });
+        case 'forget': return respond({ data: await walletForget() });
+        case 'policy': return respond({ data: await walletSetPolicy({ maxPerPaymentTinybars: String(msg.maxPerPaymentTinybars ?? '0'), maxPerDayTinybars: String(msg.maxPerDayTinybars ?? '0') }) });
+        case 'sign': return respond({ data: await walletSign(msg.requirements ?? {}, typeof msg.passcode === 'string' && msg.passcode ? msg.passcode : undefined) });
+        default: return respond({ error: 'Unknown wallet operation.' });
+      }
+    })().catch(error => respond({ error: message(error), code: error instanceof Error && (error as { code?: string }).code === 'passcode' ? 'passcode' : undefined }));
     return true;
   }
   respond({ error: 'Unknown message.' });

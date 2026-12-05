@@ -70,7 +70,13 @@ try {
   const field = selector => `${panel}.querySelector('${selector}')`;
   await wait(maker, panel);
   assert.equal(await evaluate(maker, `${field('.wrap')}.hidden`), true);
-  assert.equal(await evaluate(maker, `${field('[data-bot]')}.getBoundingClientRect().width`), 52);
+  // The corner bot is opt-in: hidden until the popup's Pin assistant button setting is enabled.
+  assert.equal(await evaluate(maker, `${field('[data-bot]')}.getBoundingClientRect().width`), 0);
+  const popup = await page(`chrome-extension://${id}/index.html`);
+  await wait(popup, `document.querySelector('button')`);
+  await evaluate(popup, `chrome.storage.sync.set({ pinLauncher: true })`);
+  await wait(maker, `${field('[data-bot]')}.getBoundingClientRect().width === 52`);
+  console.log('Bot hidden by default; pin setting reveals it live.');
   await evaluate(maker, `${field('[data-bot]')}.click()`);
   assert.equal(await evaluate(maker, `${field('.wrap')}.dataset.step`), 'ask');
   assert.equal(await evaluate(maker, `${field('[data-tool="upload_thumbnail"]')}.getClientRects().length`), 0);
@@ -79,11 +85,10 @@ try {
   assert.ok(await evaluate(maker, `${field('[data-tool="upload_thumbnail"]')}.getClientRects().length`));
   await evaluate(maker, `${field('[data-size]')}.click(); ${field('[data-bot]')}.click()`);
 
-  const popup = await page(`chrome-extension://${id}/index.html`);
-  await wait(popup, `document.querySelector('button')`);
   const commands = await evaluate(popup, 'chrome.commands.getAll()');
   assert.ok(commands.some(command => command.name === 'open-hirenym'));
   console.log('Registered shortcut:', commands.find(command => command.name === 'open-hirenym').shortcut || '(unassigned)');
+  assert.ok(await evaluate(popup, `!!document.querySelector('.pin input[type=checkbox]')`));
   await call('Target.activateTarget', { targetId: targets.get(maker) });
   // The popup and the keyboard command use the same background openPanel function.
   assert.deepEqual(await evaluate(popup, `chrome.runtime.sendMessage({kind:'open-panel'})`), { ok: true });

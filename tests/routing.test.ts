@@ -48,12 +48,15 @@ test('page metadata informs ambiguous routing, while an explicit task wins', () 
   assert.equal(classify('Generate a thumbnail of a robot', page), 'thumbnail');
   assert.equal(localSkill(classify('Write a video description', page)), 'form');
 });
-test('real local agents use a separate three-agent directory', () => {
+test('real local agents share one model, with three competing notes agents', () => {
   const db = new DatabaseSync(':memory:');
   const directory = new Directory(db, true, true);
   const agents = directory.list('user');
-  assert.deepEqual(agents.map(agent => agent.skill), ['form', 'notes', 'thumbnail']);
+  assert.deepEqual(agents.map(agent => agent.skill).sort(), ['form', 'notes', 'notes', 'notes', 'thumbnail']);
+  assert.deepEqual(agents.filter(agent => agent.skill === 'notes').map(agent => agent.name),
+    ['notes-alpha.local.demo', 'notes-beta.local.demo', 'notes-gamma.local.demo']);
   assert.ok(agents.every(agent => agent.endpoint.startsWith('http://127.0.0.1:4175/agents/')));
+  assert.ok(agents.every(agent => agent.accepted === 0 && agent.rejected === 0));
   db.close();
 });
 test('page context is bounded and strips values and arbitrary page properties', () => {

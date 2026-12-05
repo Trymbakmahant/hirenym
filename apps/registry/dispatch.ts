@@ -5,7 +5,8 @@ import ipaddr from 'ipaddr.js';
 import type { Agent, HealthCheck, TaskResult } from '../../packages/contracts/tasks.js';
 import { legacyFills, validateFills, type PageContext } from '../../packages/contracts/page.js';
 import { parseImageArtifact, type ImageBrief } from '../../packages/contracts/image.js';
-import { hederaQuote } from '../../sponsors/hedera.js';
+import { hederaQuote, hederaRequirementsFromChallenge } from '../../sponsors/hedera.js';
+import { encodePaymentSignatureHeader, decodePaymentResponseHeader } from '@x402/core/http';
 
 export function publicIP(address: string) {
   return ipaddr.process(address).range() === 'unicast';
@@ -18,24 +19,38 @@ async function destination(endpoint: string) {
   if (!answers.length || answers.some(a => !publicIP(a.address))) throw Error('Maker destination is not public.');
   return { hostname: answers[0].address, family: answers[0].family, servername: host, path: url.pathname };
 }
-function allowedDemo(agent: Agent) {
-  return agent.endpoint === 'http://127.0.0.1:4174/task' ||
-    (['form','notes','thumbnail'].includes(agent.skill) && agent.endpoint === `http://127.0.0.1:4175/agents/${agent.skill}`);
+// Competing same-skill agents carry a variant suffix: agents/notes-alpha is still the
+// developer-controlled notes service, so the base name must match the agent's skill.
+function localAgentEndpoint(agent: Agent) {
+  const match = /^http:\/\/127\.0\.0\.1:4175\/agents\/([a-z]+)(-[a-z0-9]+)?$/.exec(agent.endpoint);
+  return !!match && match[1] === agent.skill && ['form', 'notes', 'thumbnail'].includes(match[1]);
 }
-export async function requestQuote(agent: Agent, brief: string): Promise<string | undefined> {
+function allowedDemo(agent: Agent) {
+  return agent.endpoint === 'http://127.0.0.1:4174/task' || localAgentEndpoint(agent);
+}
+export type Quote = { quote: string; requirements?: ReturnType<typeof hederaRequirementsFromChallenge> };
+export async function requestQuote(agent: Agent, brief: string): Promise<Quote | undefined> {
   try {
     const url = new URL(agent.endpoint);
     if (agent.demo && !allowedDemo(agent)) return;
     const target = agent.demo ? { hostname: url.hostname, port: url.port } : await destination(agent.endpoint);
-    return await new Promise<string | undefined>((resolve, reject) => {
+    return await new Promise<Quote | undefined>((resolve, reject) => {
       const req = (agent.demo ? loopbackRequest : request)({ ...target, path: `${url.pathname.replace(/\/$/, '')}/quote`,
         method: 'POST', agent: false, signal: AbortSignal.timeout(4000),
         headers: { Host: url.host, 'Content-Type': 'application/json' } }, res => {
-        // A free bid must be explicit. A generic HTTP 200 is not a price.
-        const price = res.statusCode === 402 ? hederaQuote(res.headers['payment-required'], agent.endpoint, agent.payTo)
-          : res.statusCode === 200 && res.headers['hirepros-price'] === '0' ? 'Free / request' : undefined;
+        // A free bid must be explicit. A generic HTTP 200 is not a price. A paid x402
+        // bid carries the validated payment requirements for the buyer's wallet.
+        if (res.statusCode === 402) {
+          const challenge = res.headers['payment-required'];
+          const quote = hederaQuote(challenge, agent.endpoint, agent.payTo);
+          const requirements = quote ? hederaRequirementsFromChallenge(challenge, agent.endpoint, agent.payTo) : undefined;
+          res.destroy();
+          resolve(quote && requirements ? { quote, requirements } : undefined);
+          return;
+        }
+        const price = res.statusCode === 200 && res.headers['hirepros-price'] === '0' ? 'Free / request' : undefined;
         res.destroy();
-        resolve(price);
+        resolve(price ? { quote: price } : undefined);
       });
       req.on('error', reject);
       req.end(brief);
@@ -44,9 +59,9 @@ export async function requestQuote(agent: Agent, brief: string): Promise<string 
 }
 export async function probeAgent(agent: Agent): Promise<HealthCheck> {
   const started = Date.now();
-  const quote = await requestQuote(agent, JSON.stringify({ maker: agent.name, task: 'Health check', skill: agent.skill, fieldCount: 0 }));
+  const bid = await requestQuote(agent, JSON.stringify({ maker: agent.name, task: 'Health check', skill: agent.skill, fieldCount: 0 }));
   const latencyMs = Date.now() - started;
-  if (!quote) {
+  if (!bid) {
     return {
       name: agent.name,
       status: 'offline',
@@ -55,26 +70,46 @@ export async function probeAgent(agent: Agent): Promise<HealthCheck> {
       detail: 'Unreachable or did not return a valid quote.',
     };
   }
-  const x402 = quote !== 'Free / request';
+  const x402 = bid.quote !== 'Free / request';
   return {
     name: agent.name,
     status: x402 ? 'online-x402' : 'online-free',
     latencyMs,
-    quote,
+    quote: bid.quote,
     ...(agent.payTo ? { payTo: agent.payTo } : {}),
     detail: x402 ? 'x402 quote active' : 'Free quote active',
   };
 }
-export async function dispatch(agent: Agent, task: string, page?: PageContext, image?: ImageBrief, sourceText?: string): Promise<TaskResult> {
+// A buyer payment is the decoded x402 payload the extension wallet produced. The
+// registry never sees keys: it forwards the signature verbatim and reads the receipt.
+export type PaymentPayload = Record<string, unknown>;
+export type Settlement = { payer: string; transaction: string; network: string; amount?: string };
+
+function settlementFromHeader(header: unknown): Settlement | undefined {
+  if (typeof header !== 'string' || !header || header.length > 16384) return;
+  try {
+    const s = decodePaymentResponseHeader(header);
+    if (!s?.success || typeof s.transaction !== 'string' || !s.transaction || s.transaction.length > 200) return;
+    return { payer: String(s.payer ?? ''), transaction: s.transaction, network: String(s.network ?? 'hedera:testnet'),
+      ...(typeof s.amount === 'string' && s.amount ? { amount: s.amount } : {}) };
+  } catch { return; }
+}
+
+export async function dispatch(agent: Agent, task: string, page?: PageContext, image?: ImageBrief, sourceText?: string,
+  payment?: PaymentPayload): Promise<TaskResult & { payment?: Settlement }> {
   const payload = JSON.stringify({ task, skill: agent.skill, page, image, sourceText });
   const maxBytes = agent.skill === 'thumbnail' ? 3_000_000 : 32768;
+  const paymentHeader = payment ? encodePaymentSignatureHeader(payment as never) : undefined;
   let raw: string;
+  let settlement: Settlement | undefined;
   if (agent.demo) {
     // Explicitly allow only the developer-controlled local services.
-    const local = ['form', 'notes', 'thumbnail'].includes(agent.skill) && agent.endpoint === `http://127.0.0.1:4175/agents/${agent.skill}`;
+    const local = localAgentEndpoint(agent);
     if (!allowedDemo(agent)) throw Error('Unknown local maker destination.');
     const res = await fetch(agent.endpoint, { method: 'POST', body: payload,
-      headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(local ? 180000 : 8000) });
+      headers: { 'Content-Type': 'application/json', ...(paymentHeader ? { 'Payment-Signature': paymentHeader } : {}) },
+      redirect: 'error', signal: AbortSignal.timeout(local ? 180000 : 8000) });
+    settlement = settlementFromHeader(res.headers.get('payment-response'));
     if (!res.ok) {
       const error = await res.json().catch(() => ({})) as { error?: unknown };
       throw Error(typeof error.error === 'string' && error.error.length < 180 ? error.error : 'Start the local maker service and try again.');
@@ -92,12 +127,14 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
     const url = new URL(agent.endpoint);
     const target = await destination(agent.endpoint);
     // Connect to the vetted IP; preserve the hostname for TLS verification and HTTP.
-    raw = await new Promise<string>((resolve, reject) => {
+    const outcome = await new Promise<{ raw: string; settlement?: Settlement }>((resolve, reject) => {
       const req = request({ ...target,
         method: 'POST', agent: false, signal: AbortSignal.timeout(180000),
-        headers: { Host: url.host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+        headers: { Host: url.host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
+          ...(paymentHeader ? { 'Payment-Signature': paymentHeader } : {}) }
       }, res => {
-        if (res.statusCode !== 200) { res.destroy(); reject(Error(res.statusCode === 402 ? 'Maker requires payment. Checkout is not enabled; nothing was paid.' : 'Maker declined the task.')); return; }
+        const paid = settlementFromHeader(res.headers['payment-response']);
+        if (res.statusCode !== 200) { res.destroy(); reject(Error(res.statusCode === 402 ? 'Maker rejected the payment. Nothing was settled.' : 'Maker declined the task.')); return; }
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('error', reject);
@@ -106,13 +143,16 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
           if (size > maxBytes) { res.destroy(Error('Maker response too large.')); return; }
           chunks.push(chunk);
         });
-        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        res.on('end', () => resolve({ raw: Buffer.concat(chunks).toString('utf8'), settlement: paid }));
       });
       req.on('error', reject);
       req.end(payload);
     });
+    raw = outcome.raw;
+    settlement = outcome.settlement;
   }
   const parsed = JSON.parse(raw);
+  if (payment && !settlement) throw Error('Maker did not return a settlement receipt.');
   const result = typeof parsed?.result === 'string' ? parsed.result : typeof parsed?.text === 'string' ? parsed.text : '';
   if (!result.trim() || result.length > 16000) throw Error('Invalid maker result.');
   const fields: Record<string, string> = {};
@@ -125,5 +165,6 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
   }
   return { result, fields: Object.keys(fields).length ? fields : undefined,
     image: agent.skill === 'thumbnail' ? parseImageArtifact(parsed.image) : undefined,
-    fills: page ? (parsed.fills === undefined ? legacyFills(result, fields, page) : validateFills(parsed.fills, page)) : undefined };
+    fills: page ? (parsed.fills === undefined ? legacyFills(result, fields, page) : validateFills(parsed.fills, page)) : undefined,
+    ...(settlement ? { payment: settlement } : {}) };
 }

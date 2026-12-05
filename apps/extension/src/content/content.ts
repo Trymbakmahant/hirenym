@@ -31,7 +31,7 @@ const defaults: Record<Skill, string> = {
         font:14px/1.45 Georgia,serif;z-index:2147483647}
       .hd{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #d8dfd2;font-weight:bold}
       .hd button{border:0;background:none;font-size:16px;cursor:pointer;color:inherit}
-      .bd{padding:12px 14px}.bd textarea,.bd select{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #b9c8bd;border-radius:8px;background:#fff}
+      .bd{padding:12px 14px}.bd textarea,.bd select,.bd input[type=password]{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #b9c8bd;border-radius:8px;background:#fff}
       .bd textarea{min-height:64px}.bd button{font:inherit;font-weight:bold;padding:8px 12px;border-radius:8px;border:1px solid #1c352c;cursor:pointer;background:#d9f26b;color:#1c352c}
       .bd button.alt{background:transparent}.bd button:disabled{opacity:.5;cursor:default}
       .meta{font:11px/1.5 monospace;color:#4c6659;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -68,6 +68,13 @@ const defaults: Record<Skill, string> = {
         <div class="row"><button data-route>Request agent quotes</button><button class="alt full-only" data-scan>Scan page</button></div>
         </div>
         <fieldset data-offers hidden><legend>Ranked agents · price per request</legend><div data-list></div></fieldset>
+        <fieldset data-payment hidden><legend>Approve testnet payment</legend>
+          <div class="meta" data-pay-info></div>
+          <input data-pay-pass type="password" placeholder="Wallet passcode" autocomplete="off" aria-label="Wallet passcode">
+          <div class="row"><button data-pay-confirm>Pay and run</button><button class="alt" data-pay-cancel>Cancel</button></div>
+          <div class="err" data-pay-err role="status"></div>
+        </fieldset>
+        <div class="meta" data-paid></div>
         <div class="meta" data-meta></div>
         <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div></section>
         <div class="err" data-err role="status"></div>
@@ -101,6 +108,12 @@ const defaults: Record<Skill, string> = {
   const metaEl = q('[data-meta]'), resEl = q('[data-res]'), wrapEl = q('.wrap');
   const paintStep = installCompanion(shadow, wrapEl);
   const launcher = q<HTMLButtonElement>('[data-bot]');
+  // The corner bot is opt-in: by default the assistant opens only via the shortcut or toolbar action.
+  const pinLauncher = (pinned: boolean) => { launcher.hidden = !pinned; };
+  void chrome.storage.sync.get({ pinLauncher: false }).then(settings => pinLauncher(!!settings.pinLauncher));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync' && changes.pinLauncher) pinLauncher(!!changes.pinLauncher.newValue);
+  });
   let snapshot: PageSnapshot | undefined, route: Candidate | undefined, run: ExtensionRun | undefined;
   let reviewedTask = '';
   let reviewedImage: ImageBrief | undefined;
@@ -250,6 +263,7 @@ const defaults: Record<Skill, string> = {
     delete q('[data-context]').dataset.notes;
     reviewedDocument = undefined;
     route = undefined; run = undefined; applied = false; rated = false;
+    hidePayment(); q('[data-paid]').replaceChildren();
     q('[data-offers]').hidden = true; q('[data-list]').replaceChildren();
     resEl.hidden = true; q('[data-fill-heading]').hidden = true; metaEl.textContent = ''; setErr(''); updateActions(); showDescriptions();
   }
@@ -264,6 +278,47 @@ const defaults: Record<Skill, string> = {
     const response = await chrome.runtime.sendMessage({ kind: 'agent-api', path, body });
     if (!response || response.error) throw Error(response?.error || 'Reload this page and reopen HirePros.');
     return response.data as T;
+  }
+  const hbarAmount = (tinybars: string) => {
+    const n = BigInt(tinybars || '0'), fraction = String(n % 100000000n).padStart(8, '0').replace(/0+$/, '');
+    return `${n / 100000000n}${fraction ? '.' + fraction : ''}`;
+  };
+  const paymentBox = q<HTMLFieldSetElement>('[data-payment]');
+  function hidePayment() { paymentBox.hidden = true; q<HTMLInputElement>('[data-pay-pass]').value = ''; q('[data-pay-err]').textContent = ''; }
+  // Ask the worker wallet to sign. Silent when the spending policy allows; otherwise
+  // the passcode panel collects approval. Either way the key never enters this script.
+  async function signPayment(requirements: Candidate['paymentRequirements'], agentName: string): Promise<unknown> {
+    const attempt = (passcode?: string) => chrome.runtime.sendMessage({ kind: 'wallet', op: 'sign', requirements, passcode });
+    const first = await attempt().catch(() => ({ error: 'Extension worker unavailable. Reload the extension.' }));
+    if (first?.data) return first.data;
+    if (first?.code !== 'passcode') throw Error(first?.error || 'Payment signing failed.');
+    return await new Promise((resolve, reject) => {
+      paymentBox.hidden = false;
+      q('[data-pay-info]').textContent =
+        `${agentName} charges ${hbarAmount(String(requirements?.amount ?? '0'))} HBAR on hedera:testnet\nRecipient: ${String(requirements?.payTo ?? '')}\nThis payment is above your auto-approve threshold, or the wallet session is locked.`;
+      q('[data-pay-err]').textContent = '';
+      const cleanup = () => { confirmBtn.onclick = null; cancelBtn.onclick = null; hidePayment(); };
+      const confirmBtn = q<HTMLButtonElement>('[data-pay-confirm]');
+      const cancelBtn = q<HTMLButtonElement>('[data-pay-cancel]');
+      confirmBtn.onclick = async () => {
+        confirmBtn.disabled = true; q('[data-pay-err]').textContent = '';
+        try {
+          const res = await attempt(q<HTMLInputElement>('[data-pay-pass]').value).catch(() => ({ error: 'Extension worker unavailable.' }));
+          if (res?.data) { cleanup(); resolve(res.data); return; }
+          q('[data-pay-err]').textContent = res?.error || 'Signing failed.';
+        } finally { confirmBtn.disabled = false; }
+      };
+      cancelBtn.onclick = () => { cleanup(); reject(Error('Payment cancelled. Nothing was paid and no task ran.')); };
+    });
+  }
+  function paintReceipt(payment: { payer: string; transaction: string; network: string; amount?: string }) {
+    const box = q('[data-paid]');
+    box.replaceChildren();
+    const link = document.createElement('a');
+    link.href = `https://hashscan.io/testnet/transaction/${payment.transaction}`;
+    link.target = '_blank'; link.rel = 'noreferrer';
+    link.textContent = `${payment.transaction} · HashScan ↗`;
+    box.append(document.createTextNode(`Paid${payment.amount ? ` ${hbarAmount(payment.amount)} HBAR` : ''} · settled on ${payment.network}: `), link);
   }
   function toggle(show: boolean) {
     wrapEl.hidden = !show;
@@ -348,16 +403,26 @@ const defaults: Record<Skill, string> = {
   };
   q('[data-run]').onclick = async () => {
     if (busy || !route || !snapshot) return;
-    busy = true; setErr('Generating… local models and free image requests may take a minute.'); updateActions();
+    busy = true; setErr(''); updateActions();
     try {
+      // A paid bid settles only through the embedded wallet. Signing happens in the
+      // worker; this script only ever handles the opaque payload.
+      let payment: unknown;
+      if (route.paymentRequirements) {
+        setErr('Preparing payment…');
+        payment = await signPayment(route.paymentRequirements, route.name);
+      }
+      setErr(route.paymentRequirements ? 'Paying and running… settlement on Hedera testnet can take a few seconds.' : 'Generating… local models and free image requests may take a minute.');
       const output = await post<ExtensionRun>('run', {
         task: reviewedTask, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page,
         ticket: route.ticket, quote: route.quote, image: reviewedImage, document: reviewedDocument?.info,
-        documentData: reviewedDocument && await encodeDocument(reviewedDocument.file)
+        documentData: reviewedDocument && await encodeDocument(reviewedDocument.file),
+        ...(payment ? { payment } : {})
       });
       output.fills = validateFills(output.fills ?? [], snapshot.page);
       output.image = parseImageArtifact(output.image);
       run = output;
+      if (output.payment) paintReceipt(output.payment);
       showDescriptions();
       resEl.textContent = output.fills.length ? output.fills.map(fill => {
         const field = snapshot!.page.fields.find(field => field.id === fill.fieldId)!;

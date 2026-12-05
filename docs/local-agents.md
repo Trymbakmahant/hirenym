@@ -7,8 +7,16 @@ feedback. The three agents share one HTTP process on port 4175.
 | Agent | Endpoint | Model / provider | Result |
 | --- | --- | --- | --- |
 | Form filling | `/agents/form` | Ollama, default `qwen2.5:1.5b` | Validated values for detected page field IDs |
-| Page notes | `/agents/notes` | Same local Ollama model | Short notes based on a captured page excerpt |
+| Page notes ×3 | `/agents/notes-alpha` `notes-beta` `notes-gamma` | Same local Ollama model | Short notes based on a captured page excerpt |
 | Thumbnail generation | `/agents/thumbnail` | Pollinations Classic, anonymous free image API | JPEG preview, Save image, and optional Upload thumbnail |
+
+The three notes agents share one model but differ in care — alpha reads the full
+excerpt with strict grounding, beta uses a looser prompt, gamma is cheap and only
+reads the first part of the page. They compete in one skill so you can watch
+reputation emerge: every agent starts with a smoothed score of 0.5
+(`(accepted + 1) / (accepted + rejected + 2)`), and each accept/reject verdict
+moves it toward its true quality. Request quotes for a notes task, deliberately
+pick different bidders, rate each result, and the ranking re-sorts within a few jobs.
 
 ## Start
 
@@ -71,7 +79,7 @@ Reload HirePros in `chrome://extensions`, refresh the website, then press
    under Upload thumbnail. Save it, or click Upload thumbnail to hand it to the
    website’s detected image-upload input.
 
-The local directory uses `form.local.demo`, `notes.local.demo` and
+The local directory uses `form.local.demo`, `notes-alpha/beta/gamma.local.demo` and
 `thumbnail.local.demo`. These are clearly marked local test identities, not ENS
 registrations. The stack uses `.data/local-agents.sqlite`; the older template
 sandbox remains available through `npm run demo` with its own database.
@@ -106,7 +114,7 @@ Classic endpoint. It is not an offline image model.
 - `services/local-agents/notes.ts`: grounded summarization prompt; no DOM writes.
 - `services/local-agents/thumbnail.ts`: free image-provider call, quotas and image validation.
 - `services/local-agents/ollama.ts`: shared model client, readiness and timeouts.
-- `services/local-agents/server.ts`: three bounded HTTP endpoints and `/health`.
+- `services/local-agents/server.ts`: bounded per-agent HTTP endpoints and `/health`.
 - `scripts/local-agents.ts`: background start/status/stop with owned child processes.
 
 The form agent uses Ollama's [structured outputs](https://docs.ollama.com/capabilities/structured-outputs)

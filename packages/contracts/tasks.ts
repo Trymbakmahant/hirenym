@@ -59,7 +59,14 @@ export interface Snapshot {
   localAgents?: boolean;
 }
 export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number }
-export interface Candidate extends Route { score: number; quote: string; ticket: string }
+// The x402 exact-payment requirement a paid maker validated at quote time. The buyer's
+// wallet signs against exactly this object; the bid ticket already binds the price.
+export interface PaymentRequirement {
+  scheme: string; network: string; asset: string; amount: string; payTo: string;
+  maxTimeoutSeconds: number; extra: Record<string, unknown>;
+}
+export interface PaymentReceipt { payer: string; transaction: string; network: string; amount?: string }
+export interface Candidate extends Route { score: number; quote: string; ticket: string; paymentRequirements?: PaymentRequirement }
 export interface TaskResult {
   result: string;
   fields?: Record<string, string>;
@@ -68,6 +75,7 @@ export interface TaskResult {
 }
 export interface ExtensionRun extends TaskResult {
   id: string; name: string; skill: Skill; accepted: number; rejected: number; score: number;
+  payment?: PaymentReceipt;
 }
 
 export function classify(text: string, page?: PageContext): Skill {

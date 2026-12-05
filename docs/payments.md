@@ -1,6 +1,9 @@
-# Paying a maker: proposed testnet flow
+# Paying a maker: testnet flow
 
-Price previews are implemented; checkout and settlement are design only.
+Implemented: exact-price x402 quotes, embedded extension-wallet signing with a
+passcode and spending policy, facilitator verification and settlement on Hedera
+testnet, HashScan-linked receipts, and automatic ledger entries. This document
+remains the design contract those pieces follow.
 **Request agent quotes** invites every enabled listing in the user's directory
 (eight at a time). Makers implement `POST <task-path>/quote`, separate from
 task execution. The JSON brief contains `maker`, `task`, `skill`, `fieldCount`

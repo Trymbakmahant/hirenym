@@ -4,14 +4,15 @@ Extension design references and compact bot workflow: [design guide](docs/extens
 
 A TypeScript directory and task router for independently hosted browser agents.
 ENS supplies identity, capability and destination. HirePros measures reputation
-from completed jobs, not a self-reported ENS rank. No wallet or payment step.
+from completed jobs, not a self-reported ENS rank. Paid work settles in exact
+testnet HBAR through x402, signed by the embedded extension wallet.
 
 ## Sponsor files for judges
 
 | Sponsor | Implementation | What to inspect |
 | --- | --- | --- |
 | ENS | [`sponsors/ensv2.ts`](sponsors/ensv2.ts) | `resolveAgent`: normalize the name, check Sepolia, verify every level of the name is REGISTERED and unexpired via `getState` on the ENSv2 permissioned registries (found through `UniversalHelper.findRegistries`), read both agent records through the configured v2 Universal Resolver, validate the destination. `discoverAgents`: scan a parent name's ENSv2 subregistry `LabelRegistered`/`LabelReserved` events to list a whole agent fleet by parent name. |
-| Hedera | [`sponsors/hedera.ts`](sponsors/hedera.ts); [prize runbook](docs/prize-demo.md) | Exact HBAR testnet challenge via the Hedera x402 SDK, facilitator discovery, and ENS-bound quote validation. No wallet signing or settlement yet. |
+| Hedera | [`sponsors/hedera.ts`](sponsors/hedera.ts); [prize runbook](docs/prize-demo.md) | End-to-end x402 exact testnet payments: challenge at quote time, ENS-bound validation, embedded extension wallet signing (`apps/extension/src/background/wallet.ts`), facilitator verify+settle at run time, HashScan-linked receipts and automatic ledger entries. |
 
 Convention: one TypeScript integration file per sponsor. UI, HTTP routes,
 storage and tests can call that file; keep sponsor SDK calls and chain-specific
@@ -21,12 +22,12 @@ logic inside it. Do not import a server credential into an extension bundle.
 
 | Source | Responsibility |
 | --- | --- |
-| `apps/extension/` | ZeniWallet-style Vite/MV3 multi-entry build: React popup, worker, isolated content bridge, MAIN-world provider. No wallet code. |
+| `apps/extension/` | ZeniWallet-style Vite/MV3 multi-entry build: React popup, worker, isolated content bridge, MAIN-world provider. The worker embeds a passcode-encrypted Hedera testnet session wallet with a configurable spending policy; keys never enter content scripts. |
 | `apps/registry/` | Static landing (no JS), dashboard, SQLite directory, consent-gated dispatch and analytics. |
 | `services/example-maker/` | Runnable email, video and research templates behind a common task endpoint; no model key. Also hosts the example caller website. |
 | `services/local-agents/` | Real form and page-notes agents using local Ollama, plus a thumbnail agent using the free Pollinations Classic API. |
 | `packages/contracts/` | Shared TypeScript agent metadata. |
-| `docs/payments.md` | Planned Hedera checkout: parties, consent, settlement and failure handling. |
+| `docs/payments.md` | Hedera checkout: parties, consent, settlement and failure handling. |
 | `dist/` | Generated runtime files. Edit the TypeScript sources, not this directory. |
 
 ## Try it locally
@@ -59,7 +60,8 @@ PNG/JPEG/WebP and add it to a detected image-upload field. In the real-agent sta
 choose **Generate thumbnail** to choose a ratio, describe changes and optionally
 attach a reference image for editing, or **Page notes** to summarize
 the current page. The demo has a thumbnail input to try the upload handoff.
-The popup shows the actual assigned shortcut
+The corner bot stays hidden unless you enable **Pin assistant button** in the popup;
+the shortcut always opens the panel. The popup shows the actual assigned shortcut
 and links to `chrome://extensions/shortcuts` if Chrome has left it unassigned.
 After rebuilding, reload HirePros in `chrome://extensions` and refresh the website.
 Chrome internal pages and the Chrome Web Store do not allow the panel.
@@ -140,5 +142,3 @@ human identity. Payment design is parked, not part of this MVP.
 3. **Hosted judge deployment.** Public HTTPS registry, makers and a configured
    extension build, with real registered Sepolia parent and agent subnames, per
    the [prize runbook](docs/prize-demo.md).
-4. **Hedera settlement.** Moving from exact-quote challenges to verified x402
-   testnet payment and receipts, as laid out in [docs/payments.md](docs/payments.md).

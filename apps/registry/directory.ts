@@ -30,8 +30,16 @@ export class Directory {
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, owner TEXT, name TEXT, verdict TEXT, channel TEXT, quote TEXT, latency_ms INTEGER, created_at INTEGER);
       CREATE TABLE IF NOT EXISTS ledger(id TEXT PRIMARY KEY, created_at INTEGER, direction TEXT, agent_name TEXT, amount_tinybars TEXT, asset TEXT, network TEXT, counterparty TEXT, purpose TEXT, tx_id TEXT);`);
     this.ensureColumns();
-    if (demo && localAgents) for (const skill of ['form', 'notes', 'thumbnail'] as const) {
-      this.save({ name: `${skill}.local.demo`, skill, demo: true, endpoint: `http://127.0.0.1:4175/agents/${skill}` });
+    if (demo && localAgents) {
+      for (const skill of ['form', 'thumbnail'] as const) {
+        this.save({ name: `${skill}.local.demo`, skill, demo: true, endpoint: `http://127.0.0.1:4175/agents/${skill}` });
+      }
+      // Three competing notes agents on one shared model; ratings separate them over time.
+      this.db.prepare("DELETE FROM cards WHERE name='notes.local.demo' AND demo=1").run();
+      for (const variant of ['alpha', 'beta', 'gamma'] as const) {
+        this.save({ name: `notes-${variant}.local.demo`, skill: 'notes', demo: true, endpoint: `http://127.0.0.1:4175/agents/notes-${variant}`,
+          ...(process.env.HEDERA_NOTES_PAY_TO ? { payTo: process.env.HEDERA_NOTES_PAY_TO } : {}) });
+      }
     }
     if (demo && !localAgents) for (const skill of templateSkills) for (const family of ['atlas', 'quill']) {
       this.save({ name: `${skill}.${family}.demo`, skill, demo: true, endpoint: 'http://127.0.0.1:4174/task' });

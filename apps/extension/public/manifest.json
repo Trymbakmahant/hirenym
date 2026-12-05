@@ -3,18 +3,53 @@
   "name": "HirePros",
   "version": "0.1.0",
   "description": "Hire an ENS-named agent from any website: pick the best-ranked maker, preview its work, approve to fill the page.",
-  "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["http://127.0.0.1:4173/*"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:4173/*",
+    "https://testnet.mirrornode.hedera.com/*"
+  ],
   "commands": {
     "open-hirenym": {
-      "suggested_key": { "default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y" },
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
       "description": "Open the HirePros agent panel on this page"
     }
   },
-  "action": { "default_title": "HirePros", "default_popup": "index.html" },
-  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "HirePros",
+    "default_popup": "index.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_scripts": [
-    { "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle" },
-    { "matches": ["http://*/*", "https://*/*"], "js": ["inpage.js"], "run_at": "document_idle", "world": "MAIN" }
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "inpage.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
   ]
 }

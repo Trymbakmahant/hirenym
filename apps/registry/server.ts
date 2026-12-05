@@ -12,6 +12,7 @@ import { extractDocument } from './document.js';
 import { discoverAgents, resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
 import { dispatch, probeAgent, requestQuote } from './dispatch.js';
+import { hederaPriceDisplay, hederaRequirementValid } from '../../sponsors/hedera.js';
 
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
@@ -188,11 +189,13 @@ createServer(async (req, res) => {
         for (let i = 0; i < enabled.length; i += 8) {
           await Promise.allSettled(enabled.slice(i, i + 8).map(async listing => {
             const maker = listing.demo ? listing : await live(listing.name);
-            const quote = await requestQuote(maker, JSON.stringify({ maker: maker.name, ...JSON.parse(brief) }));
-            if (!quote || maker.skill !== skill) return;
+            const bid = await requestQuote(maker, JSON.stringify({ maker: maker.name, ...JSON.parse(brief) }));
+            if (!bid || maker.skill !== skill) return;
             const expiry = Date.now() + 300000;
             candidates.push({ name: maker.name, endpoint: maker.endpoint, skill: maker.skill, accepted: listing.accepted,
-              rejected: listing.rejected, score: score(listing), quote, ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry, quote, maker.payTo)}` });
+              rejected: listing.rejected, score: score(listing), quote: bid.quote,
+              ...(bid.requirements ? { paymentRequirements: bid.requirements as Candidate['paymentRequirements'] } : {}),
+              ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry, bid.quote, maker.payTo)}` });
           }));
         }
         candidates.sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -210,11 +213,26 @@ createServer(async (req, res) => {
       const expiry = Number(typeof body.ticket === 'string' && body.ticket.split('.')[0]);
       if (typeof body.quote !== 'string' || expiry <= Date.now() || body.ticket !== `${expiry}.${sign(current.name, current.endpoint, expiry, body.quote, current.payTo)}`)
         return reply(409, { error: 'Bid expired or brief changed. Request fresh quotes.' });
-      if (body.quote !== 'Free / request') return reply(402, { error: 'Paid quote only. Checkout is not enabled. No task or payment was sent.' });
+      // Paid bids need the buyer wallet's x402 payload. The registry re-derives the
+      // display price from the payload's accepted requirement and demands it match the
+      // ticketed quote exactly, so a tampered payment can never bind a different price.
+      let payment: Record<string, unknown> | undefined;
+      if (body.quote !== 'Free / request') {
+        const accepted = (body.payment as { accepted?: unknown } | undefined)?.accepted;
+        if (!current.payTo || !hederaRequirementValid(accepted, current.payTo)
+          || hederaPriceDisplay((accepted as { amount: string }).amount, current.payTo) !== body.quote) {
+          return reply(402, { error: 'This bid requires a matching testnet payment. Nothing was sent or settled.' });
+        }
+        payment = body.payment as Record<string, unknown>;
+      }
       const sourceText = doc ? await extractDocument(doc, body.documentData) : undefined;
       const started = Date.now();
-      const output = await dispatch(current, body.task, page, image, sourceText);
+      const output = await dispatch(current, body.task, page, image, sourceText, payment);
       const id = directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
+      if (output.payment) {
+        directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: output.payment.amount ?? '0',
+          counterparty: output.payment.payer || 'unknown payer', purpose: `Paid ${skill} run via extension`, txId: output.payment.transaction });
+      }
       return reply(200, { ...output, id, name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
