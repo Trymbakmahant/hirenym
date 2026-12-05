@@ -2,7 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { request as loopbackRequest } from 'node:http';
 import ipaddr from 'ipaddr.js';
-import type { Agent, TaskResult } from '../../packages/contracts/tasks.js';
+import type { Agent, HealthCheck, TaskResult } from '../../packages/contracts/tasks.js';
 import { legacyFills, validateFills, type PageContext } from '../../packages/contracts/page.js';
 import { parseImageArtifact, type ImageBrief } from '../../packages/contracts/image.js';
 import { hederaQuote } from '../../sponsors/hedera.js';
@@ -41,6 +41,29 @@ export async function requestQuote(agent: Agent, brief: string): Promise<string 
       req.end(brief);
     });
   } catch { return undefined; }
+}
+export async function probeAgent(agent: Agent): Promise<HealthCheck> {
+  const started = Date.now();
+  const quote = await requestQuote(agent, JSON.stringify({ maker: agent.name, task: 'Health check', skill: agent.skill, fieldCount: 0 }));
+  const latencyMs = Date.now() - started;
+  if (!quote) {
+    return {
+      name: agent.name,
+      status: 'offline',
+      latencyMs,
+      ...(agent.payTo ? { payTo: agent.payTo } : {}),
+      detail: 'Unreachable or did not return a valid quote.',
+    };
+  }
+  const x402 = quote !== 'Free / request';
+  return {
+    name: agent.name,
+    status: x402 ? 'online-x402' : 'online-free',
+    latencyMs,
+    quote,
+    ...(agent.payTo ? { payTo: agent.payTo } : {}),
+    detail: x402 ? 'x402 quote active' : 'Free quote active',
+  };
 }
 export async function dispatch(agent: Agent, task: string, page?: PageContext, image?: ImageBrief, sourceText?: string): Promise<TaskResult> {
   const payload = JSON.stringify({ task, skill: agent.skill, page, image, sourceText });

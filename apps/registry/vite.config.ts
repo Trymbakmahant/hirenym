@@ -1,7 +1,20 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
-export default defineConfig({ build: {
-  outDir: 'dist/apps/registry', emptyOutDir: false,
-  lib: { entry: fileURLToPath(new URL('./dashboard.ts', import.meta.url)), formats: ['es'], fileName: () => 'dashboard.js' }
-} });
+const path = (file: string) => fileURLToPath(new URL(file, import.meta.url));
+
+export default defineConfig({
+  root: path('./'),
+  build: {
+    outDir: path('../../dist/apps/registry'),
+    emptyOutDir: false,
+    rollupOptions: {
+      input: path('index.html'),
+    },
+  },
+  server: {
+    proxy: {
+      '/api': 'http://127.0.0.1:4173',
+    },
+  },
+});

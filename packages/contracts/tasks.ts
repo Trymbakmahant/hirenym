@@ -13,6 +13,47 @@ export interface Agent {
 export interface Listing extends Agent {
   managed: boolean; enabled: boolean; completed: number; accepted: number; rejected: number;
 }
+export interface RunRecord {
+  id: string;
+  name: string;
+  skill: Skill;
+  verdict: 'accept' | 'reject' | null;
+  channel: 'extension' | 'console';
+  quote: string;
+  latencyMs: number | null;
+  createdAt: number;
+}
+export interface LedgerEntry {
+  id: string;
+  createdAt: number;
+  direction: 'revenue' | 'cost';
+  agentName: string;
+  amountTinybars: string;
+  asset: string;
+  network: string;
+  counterparty: string;
+  purpose: string;
+  txId: string;
+}
+export interface HealthCheck {
+  name: string;
+  status: 'online-free' | 'online-x402' | 'offline';
+  latencyMs: number;
+  quote?: string;
+  payTo?: string;
+  detail: string;
+}
+export interface AnalyticsSnapshot extends Snapshot {
+  recentRuns: RunRecord[];
+  ledger: LedgerEntry[];
+  readiness: {
+    ensRpcConfigured: boolean;
+    paidMakersCount: number;
+    hasRevenueTx: boolean;
+    hasCostTx: boolean;
+    facilitatorUrl: string;
+  };
+}
 export interface Snapshot {
   demo: boolean; agents: Listing[];
   localAgents?: boolean;

@@ -1,15 +1,17 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { classify, isSkill, localSkill, rankedAgents, score, selectAgent, type Candidate } from '../../packages/contracts/tasks.js';
+import { classify, isSkill, localSkill, rankedAgents, score, selectAgent, type Candidate, type HealthCheck } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
 import { imageBrief } from '../../packages/contracts/image.js';
 import { documentInfo, maxDocumentBytes } from '../../packages/contracts/document.js';
 import { extractDocument } from './document.js';
-import { resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
+import { discoverAgents, resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
-import { dispatch, requestQuote } from './dispatch.js';
+import { dispatch, probeAgent, requestQuote } from './dispatch.js';
 
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
@@ -17,11 +19,16 @@ const demo = process.argv.includes('--demo');
 const localAgents = demo && process.argv.includes('--local-agents');
 mkdirSync('.data', { recursive: true });
 const directory = new Directory(new DatabaseSync(process.env.DB_PATH || `.data/${localAgents ? 'local-agents' : demo ? 'sandbox' : 'sepolia'}.sqlite`), demo, localAgents);
-const assets = new Map<string, { bytes: Buffer; type: string }>();
-for (const [path, file, type] of [
-  ['/', 'landing.html', 'text/html'], ['/dashboard', 'dashboard.html', 'text/html'],
-  ['/style.css', 'style.css', 'text/css'], ['/console.css','console.css','text/css'], ['/dashboard.js', 'dashboard.js', 'text/javascript']
-]) assets.set(path, { bytes: readFileSync(new URL(file, import.meta.url)), type });
+const registryDir = fileURLToPath(new URL('.', import.meta.url));
+const assetsDir = resolve(registryDir, 'assets');
+const indexHtml = readFileSync(new URL('index.html', import.meta.url));
+const mimeTypes: Record<string, string> = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json',
+};
 const live = async (name: unknown) => taskAgent(await resolveAgent(name));
 const bidKey = randomBytes(32);
 
@@ -37,11 +44,19 @@ createServer(async (req, res) => {
     if (req.headers.host !== origin.host) return reply(403, { error: 'Unexpected host.' });
     const path = new URL(req.url || '/', origin).pathname;
     urlPath = path;
-    const asset = assets.get(path);
-    if (req.method === 'GET' && asset) {
-      res.writeHead(200, { 'Content-Type': `${asset.type}; charset=utf-8`,
-        'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options':'DENY' });
-      return res.end(asset.bytes);
+    if (req.method === 'GET' && (path === '/' || path === '/dashboard')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+      return res.end(indexHtml);
+    }
+    if (req.method === 'GET' && path.startsWith('/assets/')) {
+      const file = resolve(assetsDir, path.slice('/assets/'.length));
+      const type = mimeTypes[extname(file)];
+      if (file.startsWith(assetsDir + sep) && type && existsSync(file)) {
+        res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`,
+          'Cache-Control': 'public, max-age=31536000, immutable', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(readFileSync(file));
+      }
     }
     let owner = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9-]{36})(?:;|$)/)?.[1];
     if (!owner) {
@@ -55,6 +70,24 @@ createServer(async (req, res) => {
       return res.end();
     }
     if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: directory.list(owner) });
+    if (path === '/api/analytics' && req.method === 'GET') {
+      const agents = directory.list(owner);
+      const ledger = directory.listLedger();
+      return reply(200, {
+        demo,
+        localAgents,
+        agents,
+        recentRuns: directory.recentRuns(),
+        ledger,
+        readiness: {
+          ensRpcConfigured: Boolean(process.env.SEPOLIA_RPC_URL),
+          paidMakersCount: agents.filter(a => Boolean(a.payTo)).length,
+          hasRevenueTx: ledger.some(e => e.direction === 'revenue' && Boolean(e.txId)),
+          hasCostTx: ledger.some(e => e.direction === 'cost' && Boolean(e.txId)),
+          facilitatorUrl: 'https://x402.org/facilitator',
+        },
+      });
+    }
     if (req.method !== 'POST' || !path.startsWith('/api/')) return reply(404, { error: 'Not found.' });
     if (req.headers['content-type'] !== 'application/json' || (!ext && req.headers.origin !== origin.origin)) {
       return reply(403, { error: 'Use the HirePros dashboard.' });
@@ -76,7 +109,44 @@ createServer(async (req, res) => {
       directory.save(card); directory.manage(owner, card.name, true);
       return reply(201, card);
     }
+    if (path === '/api/discover') {
+      if (Object.keys(body).join() !== 'name') return reply(400, { error: 'Submit only an ENS parent name.' });
+      if (demo) return reply(409, { error: 'Sandbox is isolated. Use live mode to discover ENS subnames.' });
+      const fleet = await discoverAgents(body.name);
+      for (const agent of fleet.agents) { directory.save(agent); directory.manage(owner, agent.name, true); }
+      return reply(200, fleet);
+    }
     const list = directory.list(owner);
+    if (path === '/api/health-check') {
+      const targets = list.slice(0, 24);
+      const checks: HealthCheck[] = [];
+      for (let i = 0; i < targets.length; i += 8) {
+        const batch = await Promise.all(targets.slice(i, i + 8).map(probeAgent));
+        checks.push(...batch);
+      }
+      let localRuntime: unknown = null;
+      if (localAgents) {
+        try {
+          const r = await fetch('http://127.0.0.1:4175/health', { signal: AbortSignal.timeout(2000) });
+          if (r.ok) localRuntime = await r.json();
+        } catch { localRuntime = { reachable: false }; }
+      }
+      return reply(200, { checkedAt: Date.now(), checks, localRuntime });
+    }
+    if (path === '/api/ledger') {
+      const direction = body.direction === 'revenue' || body.direction === 'cost' ? body.direction : undefined;
+      const agentName = typeof body.agentName === 'string' ? body.agentName.trim() : '';
+      const amountTinybars = typeof body.amountTinybars === 'string' ? body.amountTinybars.trim() : '';
+      const counterparty = typeof body.counterparty === 'string' ? body.counterparty.trim() : '';
+      const purpose = typeof body.purpose === 'string' ? body.purpose.trim() : '';
+      const txId = typeof body.txId === 'string' ? body.txId.trim() : '';
+      if (!direction || !agentName || agentName.length > 255 || !/^[1-9]\d{0,18}$/.test(amountTinybars)
+        || !counterparty || counterparty.length > 128 || !purpose || purpose.length > 200
+        || (!/^0\.0\.[1-9]\d*@\d+\.\d+$/.test(txId) && !/^0x[0-9a-fA-F]{64}$/.test(txId))) {
+        return reply(400, { error: 'Provide valid direction, agent, positive tinybars, counterparty, purpose, and Hedera transaction ID.' });
+      }
+      return reply(201, directory.addLedgerEntry({ direction, agentName, amountTinybars, counterparty, purpose, txId }));
+    }
     if (path === '/api/manage') {
       if (!list.some(a => a.name === body.name) || typeof body.enabled !== 'boolean') return reply(400, { error: 'Unknown listing.' });
       directory.manage(owner, body.name, body.enabled);
@@ -142,8 +212,10 @@ createServer(async (req, res) => {
         return reply(409, { error: 'Bid expired or brief changed. Request fresh quotes.' });
       if (body.quote !== 'Free / request') return reply(402, { error: 'Paid quote only. Checkout is not enabled. No task or payment was sent.' });
       const sourceText = doc ? await extractDocument(doc, body.documentData) : undefined;
+      const started = Date.now();
       const output = await dispatch(current, body.task, page, image, sourceText);
-      return reply(200, { ...output, id: directory.record(owner, current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
+      const id = directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
+      return reply(200, { ...output, id, name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
@@ -159,8 +231,9 @@ createServer(async (req, res) => {
     if (body.name !== current.name || body.endpoint !== current.endpoint) {
       return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
     }
+    const started = Date.now();
     const output = await dispatch(current, body.task);
-    return reply(200, { ...output, id: directory.record(owner, current.name) });
+    return reply(200, { ...output, id: directory.record(owner, current.name, { channel: 'console', latencyMs: Date.now() - started }) });
   } catch (e) {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });

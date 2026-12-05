@@ -81,3 +81,26 @@ test('legacy output maps only to unambiguous detected fields', () => {
     page.fields[1], { ...page.fields[1], id: 'f_second' }
   ] }), []);
 });
+test('directory tracks run metadata, payTo recipients, and Hedera ledger entries', () => {
+  const db = new DatabaseSync(':memory:');
+  const dir = new Directory(db, false);
+  dir.save({ name: 'notes.maker.eth', skill: 'notes', endpoint: 'https://maker.example/notes', demo: false, payTo: '0.0.1234' });
+  dir.manage('owner1', 'notes.maker.eth', true);
+  const [listed] = dir.list('owner1');
+  assert.equal(listed.payTo, '0.0.1234');
+  const runId = dir.record('owner1', 'notes.maker.eth', { channel: 'extension', quote: '0.5 HBAR', latencyMs: 142 });
+  assert.equal(dir.rate('owner1', runId, 'accept'), true);
+  const [recent] = dir.recentRuns();
+  assert.equal(recent.channel, 'extension');
+  assert.equal(recent.quote, '0.5 HBAR');
+  assert.equal(recent.latencyMs, 142);
+  assert.equal(recent.verdict, 'accept');
+  dir.addLedgerEntry({
+    direction: 'revenue', agentName: 'notes.maker.eth', amountTinybars: '50000000',
+    counterparty: '0.0.9999', purpose: 'Paid page notes', txId: '0.0.9999@1765000000.000000001',
+  });
+  const [entry] = dir.listLedger();
+  assert.equal(entry.direction, 'revenue');
+  assert.equal(entry.amountTinybars, '50000000');
+  db.close();
+});

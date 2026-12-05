@@ -17,13 +17,20 @@ show ENSv2 depth, not extra mandatory checkboxes.
    `{"hirepros":{"skill":"notes","taskPath":"/agents/notes","hederaTestnetPayTo":"<maker-account>"}}`.
    The recipient is a HirePros field endorsed by the name controller, not proof
    that the Hedera account signed consent, nor an ENSIP-31 payment preference.
-3. `npm run build`; set `SEPOLIA_RPC_URL`; `npm run ens:inspect -- <agent-name>`;
+3. `npm run build`; set `SEPOLIA_RPC_URL`; `npm run ens:inspect -- <agent-name>`
+   (prints the per-level `getState` lifecycle and registration expiry);
    use `npm run registry` (not `demo` or `agents:up`) and register by name.
    Listing is permissionless. Users cannot override the endpoint or recipient.
+   To list a whole fleet at once, use *Discover a fleet* with the parent name:
+   the registry scans the parent's ENSv2 subregistry events and lists every
+   live subname publishing valid agent records.
 4. Show the same name resolving again at quote/run time. Demonstrate changing
    a record through the ENS wallet: a stale selection should not send the task
-   to a different destination. Compare two real makers, run a free job, review
-   the result, rate it once, then show the new acceptance counts.
+   to a different destination. If the subname expires or is unregistered,
+   resolution fails the `getState` lifecycle check and the agent cannot be
+   routed even while its text records still resolve. Compare two real makers,
+   run a free job, review the result, rate it once, then show the new
+   acceptance counts.
 5. Deploy a judge-accessible live frontend, live-mode registry and makers.
    Current services bind to loopback; front them with trusted TLS proxies.
    The unpacked extension currently targets localhost:4173; a hosted extension

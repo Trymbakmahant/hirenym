@@ -10,7 +10,7 @@ from completed jobs, not a self-reported ENS rank. No wallet or payment step.
 
 | Sponsor | Implementation | What to inspect |
 | --- | --- | --- |
-| ENS | [`sponsors/ensv2.ts`](sponsors/ensv2.ts) | `resolveAgent`: normalize the name, check Sepolia, read both agent records through the configured v2 Universal Resolver, validate the destination. |
+| ENS | [`sponsors/ensv2.ts`](sponsors/ensv2.ts) | `resolveAgent`: normalize the name, check Sepolia, verify every level of the name is REGISTERED and unexpired via `getState` on the ENSv2 permissioned registries (found through `UniversalHelper.findRegistries`), read both agent records through the configured v2 Universal Resolver, validate the destination. `discoverAgents`: scan a parent name's ENSv2 subregistry `LabelRegistered`/`LabelReserved` events to list a whole agent fleet by parent name. |
 | Hedera | [`sponsors/hedera.ts`](sponsors/hedera.ts); [prize runbook](docs/prize-demo.md) | Exact HBAR testnet challenge via the Hedera x402 SDK, facilitator discovery, and ENS-bound quote validation. No wallet signing or settlement yet. |
 
 Convention: one TypeScript integration file per sponsor. UI, HTTP routes,
@@ -96,12 +96,20 @@ See [the tool boundaries and limitations](docs/page-agents.md#browser-tools).
 4. **Anyone:** Submit only the ENS name. The API normalizes it, checks the RPC
    network, resolves the records and stores the name once. Listing is permissionless;
    submitting the form gives no ownership rights. Control of the ENS records
-   determines where the listing points.
+   determines where the listing points. Or submit a **parent** name in
+   *Discover a fleet*: the registry scans the parent's ENSv2 subregistry for
+   `LabelRegistered`/`LabelReserved` events and lists every live subname that
+   publishes valid agent records.
 5. **User:** Ask for a route. The router filters enabled listings by skill
    (task keywords, detected page context, or manual selection), then sorts by
    `(accepted + 1) / (accepted + rejected + 2)`, breaking ties by name.
    It re-resolves the winner before preview and dispatch. If a capability,
-   destination or winner changes, the user must preview again.
+   destination or winner changes, the user must preview again. Every resolution
+   also walks the name's ENSv2 registry ancestry (`UniversalHelper.findRegistries`)
+   and requires each level to read `REGISTERED` in `getState`: a subname that
+   expired, was unregistered or lost its parent can no longer be routed, even
+   if its text records still resolve. `npm run ens:inspect -- <name>` prints the
+   per-level lifecycle state and registration expiry.
 6. **Maker protocol:** Accept `POST` JSON `{"task":"...","skill":"email","page":{...}}` at
    the advertised same-origin path on public HTTPS port 443. Return HTTP 200
    and `{"result":"text","fills":[{"fieldId":"f_...","value":"..."}]}`.
@@ -119,3 +127,18 @@ configure the deployed HTTPS console origin in the worker, popup, bridge and
 manifest, set `PUBLIC_ORIGIN` for the reverse-proxied server, and add rate limits
 and abuse protection. Browser sessions and job votes are not proof of unique
 human identity. Payment design is parked, not part of this MVP.
+
+## What we are doing next
+
+1. **Mutual verification.** Each maker endpoint will publish its own ENS name
+   (a well-known document or a signed field in its quote response). The registry
+   will cross-check that the endpoint claims the same name its ENS records point
+   to, so a copied record set cannot redirect another maker's traffic.
+2. **Onchain proof in the UI.** Clickable `sepolia.app.ens.domains` and
+   Etherscan links for each listing's name, registration expiry and registry
+   contract, in both the dashboard and the extension panel.
+3. **Hosted judge deployment.** Public HTTPS registry, makers and a configured
+   extension build, with real registered Sepolia parent and agent subnames, per
+   the [prize runbook](docs/prize-demo.md).
+4. **Hedera settlement.** Moving from exact-quote challenges to verified x402
+   testnet payment and receipts, as laid out in [docs/payments.md](docs/payments.md).
