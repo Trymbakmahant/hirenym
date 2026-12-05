@@ -155,14 +155,35 @@ async function main() {
     console.log('\n[4/4] Pointing the parent name at its subregistry...');
     await write('setSubregistry', { address: ETH_REGISTRY, abi: registryAbi, functionName: 'setSubregistry', args: [tokenId, registryAddress] });
   } else {
-    // Reuse an already-registered parent: the operator must own it. Configuration is
-    // verified piece by piece so interrupted setups can resume.
-    if (!existing) throw Error(`${fullName} is taken. If the operator already registered it, restore .data/ens-parent.json or pick another label.`);
-    console.log(`${fullName} is already registered; reusing saved configuration.`);
-    tokenId = BigInt(existing.tokenId);
-    resolverAddress = existing.resolver;
-    registryAddress = existing.registry;
-    deployBlock = BigInt(existing.registryDeployBlock);
+    // The parent is already registered. Two cases: a previous run of this script saved
+    // its configuration (resume it), or the operator registered through the ENS app —
+    // adopt the name by verifying ownership and deploying the missing fleet subregistry.
+    if (existing) {
+      console.log(`${fullName} is already registered; reusing saved configuration.`);
+      tokenId = BigInt(existing.tokenId);
+      resolverAddress = existing.resolver;
+      registryAddress = existing.registry;
+      deployBlock = BigInt(existing.registryDeployBlock);
+    } else {
+      console.log(`${fullName} is already registered. Adopting it: verifying ownership and provisioning the fleet subregistry...`);
+      const state = await client.readContract({ address: ETH_REGISTRY, abi: registryAbi, functionName: 'getState', args: [labelId] });
+      if (state.latestOwner.toLowerCase() !== account.address.toLowerCase()) {
+        throw Error(`${fullName} is owned by ${state.latestOwner}, not the operator ${account.address}. Use the owner key or pick another label.`);
+      }
+      tokenId = state.tokenId;
+      console.log(`   ownership verified, tokenId=${tokenId}`);
+      const resolver = await deployProxy(PERMISSIONED_RESOLVER_IMPL, resolverInitAbi,
+        [[{ account: account.address, roleBitmap: ALL_ROLES }], []], 'OwnedResolver', 'resolver');
+      resolverAddress = resolver.address;
+      console.log(`   resolver: ${resolverAddress}`);
+      const registry = await deployProxy(USER_REGISTRY_IMPL, userRegistryInitAbi,
+        [[{ account: account.address, roleBitmap: ALL_ROLES }]], 'UserRegistry', 'UserRegistry');
+      registryAddress = registry.address;
+      deployBlock = registry.block;
+      console.log(`   subregistry: ${registryAddress} (deploy block ${deployBlock})`);
+      await write('setSubregistry', { address: ETH_REGISTRY, abi: registryAbi, functionName: 'setSubregistry', args: [tokenId, registryAddress] });
+      console.log('   parent now points at the fleet subregistry.');
+    }
   }
 
   mkdirSync('.data', { recursive: true });
