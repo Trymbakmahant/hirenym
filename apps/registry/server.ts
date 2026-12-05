@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { classify, isSkill, localSkill, selectAgent } from '../../packages/contracts/tasks.js';
+import { classify, isSkill, localSkill, rankedAgents, score, selectAgent, type Candidate } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
 import { resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
-import { dispatch } from './dispatch.js';
+import { dispatch, previewQuote } from './dispatch.js';
 
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
@@ -53,7 +53,7 @@ createServer(async (req, res) => {
     if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: directory.list(owner) });
     if (req.method !== 'POST' || !path.startsWith('/api/')) return reply(404, { error: 'Not found.' });
     if (req.headers['content-type'] !== 'application/json' || (!ext && req.headers.origin !== origin.origin)) {
-      return reply(403, { error: 'Use the HireNym dashboard.' });
+      return reply(403, { error: 'Use the HirePros dashboard.' });
     }
     const chunks: Buffer[] = [];
     let size = 0;
@@ -94,20 +94,30 @@ createServer(async (req, res) => {
       let skill = body.skill === 'auto' || body.skill === undefined ? classify(body.task, page) : body.skill;
       if (!isSkill(skill)) return reply(400, { error: 'Unknown capability.' });
       if (localAgents) skill = localSkill(skill);
-      const best = selectAgent(list, skill);
-      if (!best) return reply(404, { error: `No enabled ${skill} agent.` });
-      const current = best.demo ? best : await live(best.name);
+      const matches = rankedAgents(list, skill);
+      if (!matches.length) return reply(404, { error: `No enabled ${skill} agent.` });
+      if (path === '/api/ext/route') {
+        const offers = await Promise.allSettled(matches.slice(0, 5).map(async listing => {
+          const maker = listing.demo ? listing : await live(listing.name);
+          if (maker.skill !== skill) throw Error('Capability changed.');
+          const { name, endpoint } = maker;
+          return { name, endpoint, skill: maker.skill, accepted: listing.accepted, rejected: listing.rejected,
+            score: score(listing), quote: await previewQuote(maker) } satisfies Candidate;
+        }));
+        const candidates = offers.flatMap(offer => offer.status === 'fulfilled' ? [offer.value] : []);
+        if (!candidates.length) return reply(409, { error: 'Matching makers could not be verified. Preview again.' });
+        return reply(200, { ...candidates[0], candidates });
+      }
+      const chosen = matches.find(agent => agent.name === body.name);
+      if (!chosen) return reply(409, { error: 'Selected agent is no longer available. Preview again.' });
+      const current = chosen.demo ? chosen : await live(chosen.name);
       directory.save(current);
       if (current.skill !== skill) return reply(409, { error: 'Maker capability changed. Preview again.' });
-      const score = (best.accepted + 1) / (best.accepted + best.rejected + 2);
-      if (path === '/api/ext/route') {
-        return reply(200, { name: current.name, endpoint: current.endpoint, skill, accepted: best.accepted, rejected: best.rejected, score });
-      }
       if (body.name !== current.name || body.endpoint !== current.endpoint) {
         return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
       }
       const output = await dispatch(current, body.task, page);
-      return reply(200, { ...output, id: directory.record(owner, current.name), name: current.name, skill, accepted: best.accepted, rejected: best.rejected, score });
+      return reply(200, { ...output, id: directory.record(owner, current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
@@ -129,4 +139,4 @@ createServer(async (req, res) => {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });
   }
-}).listen(port, '127.0.0.1', () => console.log(`HireNym ${localAgents ? 'local AI agents' : demo ? 'sandbox' : 'Sepolia'}: ${origin.origin}`));
+}).listen(port, '127.0.0.1', () => console.log(`HirePros ${localAgents ? 'local AI agents' : demo ? 'sandbox' : 'Sepolia'}: ${origin.origin}`));

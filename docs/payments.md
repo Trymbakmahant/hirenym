@@ -1,6 +1,15 @@
 # Paying a maker: proposed testnet flow
 
-Status: design only. The example is free, does not ask for a wallet, and does
+Price previews are implemented; checkout and settlement are design only.
+Find best agent compares up to five enabled skill matches by smoothed acceptance score.
+Local makers are free. For live makers the registry sends a read-only HEAD to
+their ENS-resolved task URL without a brief. A maker can answer 402 with the
+x402 v2 base64 `PAYMENT-REQUIRED` header. The panel shows the first supported
+exact offer in token atomic units with asset and network; it does not guess token
+decimals. POST-only challenges or unavailable prices show "Quote unavailable",
+never "Free". This preview is not a binding checkout quote.
+
+The example is free, does not ask for a wallet, and does
 not accept payment proofs. Start with direct user-to-agent payments, without
 platform custody or fees. Keep registration and free discovery wallet-free.
 

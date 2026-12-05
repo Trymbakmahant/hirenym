@@ -17,6 +17,7 @@ export interface Snapshot {
   localAgents?: boolean;
 }
 export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number }
+export interface Candidate extends Route { score: number; quote: string }
 export interface TaskResult {
   result: string;
   fields?: Record<string, string>;
@@ -46,9 +47,11 @@ export function classify(text: string, page?: PageContext): Skill {
 export function localSkill(skill: Skill): Skill {
   return skill === 'research' ? 'notes' : skill === 'email' || skill === 'video' ? 'form' : skill;
 }
-export function selectAgent(agents: Listing[], skill: Skill): Listing | undefined {
-  // One prior accept and reject keeps a single vote from dominating the directory.
-  const score = (a: Listing) => (a.accepted + 1) / (a.accepted + a.rejected + 2);
+export const score = (a: Listing) => (a.accepted + 1) / (a.accepted + a.rejected + 2);
+export function rankedAgents(agents: Listing[], skill: Skill): Listing[] {
   return agents.filter(a => a.enabled && a.skill === skill)
-    .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name))[0];
+    .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
+}
+export function selectAgent(agents: Listing[], skill: Skill): Listing | undefined {
+  return rankedAgents(agents, skill)[0];
 }
