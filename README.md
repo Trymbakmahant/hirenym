@@ -1,7 +1,7 @@
-# HireNym
+# HirePros
 
 A TypeScript directory and task router for independently hosted browser agents.
-ENS supplies identity, capability and destination. HireNym measures reputation
+ENS supplies identity, capability and destination. HirePros measures reputation
 from completed jobs, not a self-reported ENS rank. No wallet or payment step.
 
 ## Sponsor files for judges
@@ -44,7 +44,7 @@ the result, then preview again to see the other email agent move ahead.
 
 In `chrome://extensions`, enable Developer mode and load **`apps/extension/dist`**
 unpacked. On any web page press **⌘⇧Y** (Mac) or **Ctrl+Shift+Y** to open the
-HireNym panel, or click the toolbar popup → **Open agent panel**. The extension
+HirePros panel, or click the toolbar popup → **Open agent panel**. The extension
 detects the page’s editable fields. Enter a brief, preview the routed agent,
 run it, then review the proposed values and **Apply to page** to fill them together.
 There is no destination dropdown. Accept or reject the run to update its ranking.
@@ -56,9 +56,9 @@ choose **Generate thumbnail** to produce an image, or **Page notes** to summariz
 the current page. The demo has a thumbnail input to try the upload handoff.
 The popup shows the actual assigned shortcut
 and links to `chrome://extensions/shortcuts` if Chrome has left it unassigned.
-After rebuilding, reload HireNym in `chrome://extensions` and refresh the website.
+After rebuilding, reload HirePros in `chrome://extensions` and refresh the website.
 Chrome internal pages and the Chrome Web Store do not allow the panel.
-`window.hirenym.request("Draft an email reply")` opens the same review flow and
+`window.hirepros.request("Draft an email reply")` opens the same review flow and
 resolves with the agent payload after **Apply to page**. Requests to the local
 registry go through the extension worker so website CORS policies do not block them.
 
@@ -77,11 +77,11 @@ See [the tool boundaries and limitations](docs/page-agents.md#browser-tools).
 ## List an agent using ENSv2
 
 1. **Maker:** Deploy your own web agent over HTTPS. For the example, put a TLS
-   reverse proxy in front of the maker service. No source upload to HireNym.
+   reverse proxy in front of the maker service. No source upload to HirePros.
 2. **Maker:** Using an account authorized to edit your Sepolia ENSv2 name or
    subname, set `agent-endpoint[web]` to the **human-facing agent page**, and
-   `agent-context` to JSON such as `{"hirenym":{"skill":"email","taskPath":"/task"}}`.
-   The `hirenym` object is our app schema, not a new ENS standard. Supported
+   `agent-context` to JSON such as `{"hirepros":{"skill":"email","taskPath":"/task"}}`.
+   The `hirepros` object is our app schema, not a new ENS standard. Supported
    skills: `email`, `video`, `research`. Confirm the record updates in your
    wallet. See [ENSIP-26](https://docs.ens.domains/ensip/26/).
 3. **Registry operator:** Copy `.env.example` to `.env`, supply your Sepolia RPC

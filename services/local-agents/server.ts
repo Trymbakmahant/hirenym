@@ -14,14 +14,14 @@ createServer(async (req, res) => {
   try {
     if (req.headers.host !== '127.0.0.1:4175') return reply(403, { error: 'Unexpected host.' });
     if (req.method === 'GET' && req.url === '/health') return reply(200, {
-      service: 'hirenym-local-agents', text: await modelStatus(),
+      service: 'hirepros-local-agents', text: await modelStatus(),
       agents: ['form', 'notes', 'thumbnail'], imageProvider: 'Pollinations Classic (free, rate-limited)'
     });
     const skill = req.url?.split('/')[2];
     if (req.method !== 'POST' || !skill || !Object.hasOwn(handlers, skill) || req.url !== `/agents/${skill}`) {
       return reply(404, { error: 'Agent not found.' });
     }
-    if (req.headers.origin || req.headers['content-type'] !== 'application/json') return reply(403, { error: 'Use the HireNym registry.' });
+    if (req.headers.origin || req.headers['content-type'] !== 'application/json') return reply(403, { error: 'Use the HirePros registry.' });
     let body = '';
     for await (const chunk of req) {
       body += chunk;

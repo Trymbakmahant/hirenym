@@ -3,7 +3,7 @@ import test from 'node:test';
 import { agentName, webDestination } from '../sponsors/ensv2.js';
 
 test('equivalent names share a directory key; URLs are not ENS names', () => {
-  assert.equal(agentName('Creator.HIRENYM.eth'), 'creator.hirenym.eth');
+  assert.equal(agentName('Creator.HIREPROS.eth'), 'creator.hirepros.eth');
   assert.throws(() => agentName('https://maker.example'));
 });
 

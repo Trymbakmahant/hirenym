@@ -1,6 +1,6 @@
 # Page-aware agent tasks
 
-HireNym detects the current page’s editable fields before asking an agent to
+HirePros detects the current page’s editable fields before asking an agent to
 write. Users describe the task, review a proposed set of changes, and click Apply.
 They do not choose destination fields.
 
@@ -131,7 +131,7 @@ to execute in the user's browser.
 
 The thumbnail tool takes a local PNG, JPEG or WebP (up to 10 MB / 40 megapixels).
 It decodes the image and renders a canvas preview before enabling Upload.
-The image is not sent to the HireNym registry or maker service. A single matching
+The image is not sent to the HirePros registry or maker service. A single matching
 upload or a uniquely labeled thumbnail input is selected automatically. If the
 destination is ambiguous, the panel asks which image field to use. Native inputs
 hidden behind custom upload buttons and inputs in open shadow roots are supported.
@@ -139,7 +139,7 @@ Fields that change after selection require a new scan.
 
 On Upload, the tool assigns a `FileList` to the original input using `DataTransfer`
 and dispatches input/change events. That can immediately start the website's own
-upload. HireNym reports the handoff, not upload completion; the website controls
+upload. HirePros reports the handoff, not upload completion; the website controls
 network transfer, progress and validation. It does not click Publish or Submit.
 The demo website displays a local preview without uploading the file anywhere.
 Drop-only widgets without a native file input and specialized upload components

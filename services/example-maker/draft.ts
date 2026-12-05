@@ -31,10 +31,10 @@ apply.onclick = () => {
 };
 
 el('ask').onclick = async () => {
-  const provider = (window as Window & { hirenym?: { request(task:string):Promise<{result:string;fields?:Record<string,string>;agent?:string}> } }).hirenym;
+  const provider = (window as Window & { hirepros?: { request(task:string):Promise<{result:string;fields?:Record<string,string>;agent?:string}> } }).hirepros;
   const answer = el('answer');
-  if (!provider) { answer.textContent = 'Open the HireNym panel with ⌘⇧Y, or click the extension icon → Open agent panel.'; return; }
-  answer.textContent = 'Review and run the task in the HireNym panel, then choose Apply to page.';
+  if (!provider) { answer.textContent = 'Open the HirePros panel with ⌘⇧Y, or click the extension icon → Open agent panel.'; return; }
+  answer.textContent = 'Review and run the task in the HirePros panel, then choose Apply to page.';
   try {
     const payload = await provider.request(brief.value);
     answer.textContent = `${payload.agent ? `Agent: ${payload.agent}\n` : ''}${payload.result}`;

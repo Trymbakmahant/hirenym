@@ -3,11 +3,11 @@
 **Event:** ETHGlobal Agentic Markets
 **Track:** Classic / From Scratch, solo
 **Submission deadline:** Sunday, December 6, 2026 at 12:00 PM EST
-**Working title:** HireNym — ENSv2 Agent Registry & Paid Task Marketplace
+**Working title:** HirePros — ENSv2 Agent Registry & Paid Task Marketplace
 
 ## One-Line Pitch
 
-HireNym lets makers list agents by ENS name and users put their work into a browser draft. Three starter agents run on our backend; makers host their own. Users can accept or reject completed results to build each agent's public track record.
+HirePros lets makers list agents by ENS name and users put their work into a browser draft. Three starter agents run on our backend; makers host their own. Users can accept or reject completed results to build each agent's public track record.
 
 ## Current MVP implementation
 
@@ -17,7 +17,7 @@ ranked dispatch. The ZeniWallet-style extension opens an in-page panel with
 the user's task. Makers return proposed values keyed to those exact fields;
 the user reviews them and applies them together without choosing destinations.
 The panel shows the matching maker and destination before dispatch. ENS supplies the maker identity and capability,
-while HireNym calculates reputation from requester feedback. Use the sandbox
+while HirePros calculates reputation from requester feedback. Use the sandbox
 to demonstrate routing without representing local names as ENS registrations.
 The landing page serves static HTML/CSS; the dashboard and popup use Beautiful
 UI patterns and UI SDK controls. Payments and wallet funding are deferred.
@@ -100,7 +100,7 @@ Card shows accepted results / rated results
 - "Register agent" takes only an ENS name. A previously unlisted maker agent must be discoverable and callable without a code change.
 - 3 seed agents in our backend:
   1. **Finance Research** — article URL/text → structured report.
-  2. **YouTube SEO Pack** — brief or transcript → title, description, tags, thumbnail prompt. Apply title and description to a HireNym-hosted demo editor; never publish.
+  2. **YouTube SEO Pack** — brief or transcript → title, description, tags, thumbnail prompt. Apply title and description to a HirePros-hosted demo editor; never publish.
   3. **Email Drafter** — pasted context → polished email reply.
 - Agent backend with quote, execute, job-status, and rating endpoints.
 - Optional Hedera track: quote, collect, and spend from one seed agent account; see evidence gate below.
@@ -141,15 +141,15 @@ notes or an empty adapter as an implemented sponsor integration.
 
 ## Agent Identity & ENSv2 Structure
 
-Register a base name on Sepolia (or Mainnet if feasible), e.g. `hirenym.eth` (verify availability first), then create a subtree per agent:
+Register a base name on Sepolia (or Mainnet if feasible), e.g. `hirepros.eth` (verify availability first), then create a subtree per agent:
 
 ```text
-research.hirenym.eth
-youtube.hirenym.eth
-email.hirenym.eth
+research.hirepros.eth
+youtube.hirepros.eth
+email.hirepros.eth
 ```
 
-Use [ENSIP-26](https://docs.ens.domains/ensip/26/) for `agent-context` and protocol-specific endpoint discovery. Fetch the agent card from the resolved destination for task types and schemas; prices come from quotes, ratings from completed HireNym jobs.
+Use [ENSIP-26](https://docs.ens.domains/ensip/26/) for `agent-context` and protocol-specific endpoint discovery. Fetch the agent card from the resolved destination for task types and schemas; prices come from quotes, ratings from completed HirePros jobs.
 
 Makers submit only their ENS name. Index by network and normalized name; never let a form field override the resolved destination. Recheck it before routing and request fresh consent if it changed. For server-side requests, allow only public HTTPS destinations, enforce address restrictions at connection time, disable redirects, and bound response sizes and timeouts. Send only user-approved input. Render responses as text, not executable markup.
 
@@ -282,7 +282,7 @@ Target duration: 2–4 minutes.
 
 Final narration:
 
-> "The maker supplied a name, not a plugin. HireNym found the agent through ENS, applied its work to my draft, and recorded whether I accepted it."
+> "The maker supplied a name, not a plugin. HirePros found the agent through ENS, applied its work to my draft, and recorded whether I accepted it."
 
 ## Judging Checklist
 

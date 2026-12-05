@@ -48,7 +48,7 @@ async function serve() {
       res.writeHead(403); res.end(); return;
     }
     if (req.method === 'POST' && req.url === '/stop') {
-      res.writeHead(200); res.end('Stopping HireNym agents.'); void stop(); return;
+      res.writeHead(200); res.end('Stopping HirePros agents.'); void stop(); return;
     }
     if (req.method !== 'GET' || req.url !== '/health') { res.writeHead(404); res.end(); return; }
     const ready = await Promise.all(services.map(async service => {
@@ -56,7 +56,7 @@ async function serve() {
       catch { return false; }
     }));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ service: 'hirenym-agent-stack', ready: ready.every(Boolean) }));
+    res.end(JSON.stringify({ service: 'hirepros-agent-stack', ready: ready.every(Boolean) }));
   });
   server.on('error', error => { console.error(error.message); void stop(); });
   server.listen(4176, '127.0.0.1', async () => {
@@ -81,20 +81,20 @@ async function main() {
   if (command === 'serve') { await serve(); return; }
   if (command === 'down') {
     const current = await health(), saved = await state();
-    if (!current || !saved) { console.log('HireNym agent stack is not running.'); return; }
+    if (!current || !saved) { console.log('HirePros agent stack is not running.'); return; }
     const response = await fetch(`${control}/stop`, { method: 'POST', headers: { 'X-HireNym-Token': saved.token } });
-    if (!response.ok) throw Error('Could not stop the HireNym agent stack.');
-    console.log('Stopped HireNym agent services. Ollama was left running.'); return;
+    if (!response.ok) throw Error('Could not stop the HirePros agent stack.');
+    console.log('Stopped HirePros agent services. Ollama was left running.'); return;
   }
   if (command === 'status') {
     const current = await health();
-    if (!current) { console.log('HireNym agent stack is not running.'); return; }
-    console.log(current.ready ? 'HireNym agent services are running.' : 'HireNym agent services are starting.');
+    if (!current) { console.log('HirePros agent stack is not running.'); return; }
+    console.log(current.ready ? 'HirePros agent services are running.' : 'HirePros agent services are starting.');
     const response = await fetch('http://127.0.0.1:4175/health', { signal: AbortSignal.timeout(5000) });
     console.log(JSON.stringify(await response.json(), null, 2)); return;
   }
   if (command !== 'up') throw Error('Use agents:up, agents:down or agents:status.');
-  if (await health()) { console.log('HireNym agent stack is already running.'); return; }
+  if (await health()) { console.log('HirePros agent stack is already running.'); return; }
   for (const port of [4173, 4174, 4175, 4176]) await requireFree(port);
   await mkdir('.data', { recursive: true });
   const log = await open(logPath, 'a');

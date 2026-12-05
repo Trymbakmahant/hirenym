@@ -13,7 +13,7 @@ feedback. The three agents share one HTTP process on port 4175.
 ## Start
 
 Install [Ollama](https://ollama.com/download) and open its app, or run `ollama serve`
-in a terminal. Then, from the HireNym repository:
+in a terminal. Then, from the HirePros repository:
 
 ```sh
 ollama pull qwen2.5:1.5b
@@ -50,7 +50,7 @@ described in [page-agents.md](page-agents.md).
 
 ## Try each agent in the extension
 
-Reload HireNym in `chrome://extensions`, refresh the website, then press
+Reload HirePros in `chrome://extensions`, refresh the website, then press
 **⌘⇧Y** (Mac) or **Ctrl+Shift+Y**.
 
 1. **Form filling:** open the example website. Choose Form filling and ask

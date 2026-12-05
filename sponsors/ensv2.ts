@@ -33,12 +33,15 @@ export async function resolveAgent(input: unknown): Promise<AgentCard> {
   return { name, network: 'sepolia', endpoint: webDestination(endpoint), context: context ?? '' };
 }
 
-// HireNym-specific metadata inside ENSIP-26 agent-context, not an ENS rating standard.
+// HirePros-specific metadata inside ENSIP-26 agent-context, not an ENS rating standard.
 export function taskAgent(card: AgentCard): Agent {
   let config;
-  try { config = JSON.parse(card.context)?.hirenym; } catch { /* handled below */ }
+  try {
+    const context = JSON.parse(card.context);
+    config = context?.hirepros ?? context?.hirenym;
+  } catch { /* handled below */ }
   if (!isSkill(config?.skill) || typeof config.taskPath !== 'string' || !config.taskPath.startsWith('/')) {
-    throw Error('Publish hirenym.skill and hirenym.taskPath in agent-context.');
+    throw Error('Publish hirepros.skill and hirepros.taskPath in agent-context.');
   }
   const web = new URL(card.endpoint);
   const endpoint = new URL(config.taskPath, web);
