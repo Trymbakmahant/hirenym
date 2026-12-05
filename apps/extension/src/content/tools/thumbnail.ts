@@ -18,7 +18,7 @@ function usable(input: HTMLInputElement) {
   // Upload widgets commonly keep their native file input hidden behind a button.
   return input.isConnected && input.type === 'file' && !input.matches(':disabled')
     && !input.webkitdirectory && input.getAttribute('aria-disabled') !== 'true'
-    && !input.closest('[inert], [data-hirenym-ignore]');
+    && !input.closest('[inert], [data-hirepros-ignore], [data-hirenym-ignore]');
 }
 function accepts(accept: string, file: File) {
   if (!accept.trim()) return true;
@@ -30,7 +30,7 @@ export function discoverThumbnailTargets(): ThumbnailTarget[] {
   const targets: ThumbnailTarget[] = [];
   function scan(root: Document | ShadowRoot) {
     for (const element of root.querySelectorAll<HTMLElement>('*')) {
-      if (element.id === 'hirenym-host') continue;
+      if (element.id === 'hirepros-host') continue;
       if (element.shadowRoot) scan(element.shadowRoot);
       if (!(element instanceof HTMLInputElement) || !usable(element)) continue;
       const name = label(element);

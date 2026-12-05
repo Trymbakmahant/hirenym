@@ -26,7 +26,7 @@ function label(el: Editor) {
     || el.getAttribute('placeholder') || el.getAttribute('name') || el.id, 160);
 }
 function eligible(el: Editor): boolean {
-  if (!el.isConnected || el.matches(':disabled') || el.closest('[inert], [aria-hidden="true"], [data-hirenym-ignore]')) return false;
+  if (!el.isConnected || el.matches(':disabled') || el.closest('[inert], [aria-hidden="true"], [data-hirepros-ignore], [data-hirenym-ignore]')) return false;
   const box = el.getBoundingClientRect(), style = getComputedStyle(el);
   if (!box.width || !box.height || style.visibility !== 'visible' || style.display === 'none') return false;
   if (el.getAttribute('aria-readonly') === 'true' || el.getAttribute('aria-disabled') === 'true') return false;
@@ -60,13 +60,13 @@ function descriptor(el: Editor, id: string): PageField {
 function value(el: Editor) {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement ? el.value : el.textContent || '';
 }
-export function capturePage(includeContent = false): PageSnapshot {
+export function capturePage(): PageSnapshot {
   const targets: PageSnapshot['targets'] = new Map();
   const fields: PageField[] = [];
   function scan(root: Document | ShadowRoot) {
     for (const el of root.querySelectorAll<HTMLElement>('*')) {
       if (fields.length >= 12) return;
-      if (el.id === 'hirenym-host') continue;
+      if (el.id === 'hirepros-host') continue;
       if (el.shadowRoot) scan(el.shadowRoot);
       if (!el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]') || !eligible(el)) continue;
       if (el.parentElement?.isContentEditable) continue;
@@ -86,22 +86,27 @@ export function capturePage(includeContent = false): PageSnapshot {
         .slice(0, 5).map(el => clean(el.textContent, 120)), fields
     }
   };
-  if (includeContent) {
-    const root = document.querySelector('article, main, [role="main"]') || document.body;
+  return snapshot;
+}
+
+export function notesExcerpt(page: PageContext): string {
+  function read(root: Element) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const parts: string[] = [];
     let length = 0;
     while (walker.nextNode() && length < 12000) {
       const parent = walker.currentNode.parentElement;
-      if (!parent || parent.closest('script, style, nav, header, footer, aside, button, input, textarea, select, [contenteditable], [hidden], [aria-hidden="true"], #hirenym-host')) continue;
+      if (!parent || parent.closest('script, style, nav, header, footer, aside, button, input, textarea, select, [contenteditable], [hidden], [aria-hidden="true"], #hirepros-host')) continue;
       if (!parent.getClientRects().length || getComputedStyle(parent).visibility !== 'visible') continue;
       const text = clean(walker.currentNode.textContent, 12000 - length);
       if (text) { parts.push(text); length += text.length + 1; }
     }
-    const budget = Math.max(0, Math.min(12000, 23900 - JSON.stringify(snapshot.page).length));
-    snapshot.page.content = parts.join('\n').slice(0, budget);
+    return parts.join('\n').slice(0, 12000);
   }
-  return snapshot;
+  const preferred = document.querySelector('article, main, [role="main"]');
+  let content = (preferred && read(preferred)) || read(document.body);
+  while (content && JSON.stringify({ ...page, content }).length > 24000) content = content.slice(0, Math.floor(content.length * 0.9));
+  return content;
 }
 function unchanged(snapshot: PageSnapshot, fill: FieldFill): boolean {
   const target = snapshot.targets.get(fill.fieldId);

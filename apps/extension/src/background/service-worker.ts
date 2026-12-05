@@ -9,12 +9,12 @@ async function openPanel(tab?: chrome.tabs.Tab) {
     await chrome.scripting.executeScript({ target: { tabId: target.id! }, files: ['content.js'] });
     await chrome.scripting.executeScript({ target: { tabId: target.id! }, files: ['inpage.js'], world: 'MAIN' });
     const response = await chrome.tabs.sendMessage(target.id!, { kind: 'open-panel' }, { frameId: 0 });
-    if (!response?.ok) throw Error('Reload this website, then open HireNym again.');
+    if (!response?.ok) throw Error('Reload this website, then open HirePros again.');
   });
   await chrome.action.setBadgeText({ text: '' });
 }
 
-const message = (error: unknown) => error instanceof Error ? error.message : 'Unable to open HireNym. Reload the website and try again.';
+const message = (error: unknown) => error instanceof Error ? error.message : 'Unable to open HirePros. Reload the website and try again.';
 chrome.commands.onCommand.addListener(command => {
   if (command === 'open-hirenym') void openPanel().catch(async error => {
     await chrome.action.setBadgeText({ text: '!' });
@@ -34,7 +34,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (!res.ok) throw Error(data.error || 'Agent request failed.');
       respond({ data });
     })().catch(error => respond({ error: error instanceof TypeError
-      ? 'Cannot reach HireNym. Start npm run demo and npm run maker, then try again.' : message(error) }));
+      ? 'Cannot reach HirePros. Start npm run demo and npm run maker, then try again.' : message(error) }));
     return true;
   }
   if (msg.kind === 'open-panel') {

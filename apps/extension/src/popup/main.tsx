@@ -19,7 +19,7 @@ function Popup() {
       window.close();
     } catch { setMessage('Open a regular web page first.'); }
   }
-  return <main><small>FIELD TOOLS / 01</small><h1>HireNym ↗</h1><p>Best-ranked ENS agent, right on this page.</p>
+  return <main><small>FIELD TOOLS / 01</small><h1>HirePros ↗</h1><p>Best-ranked ENS agent, right on this page.</p>
     <Button onClick={open}>Open agent panel</Button>
     <p className="hint">{shortcut}</p>
     <button onClick={() => void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })}>Shortcut settings</button>

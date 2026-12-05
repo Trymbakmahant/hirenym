@@ -1,17 +1,25 @@
-import { classify, type ExtensionRun } from '../../../../packages/contracts/tasks.js';
+import { isSkill, type Candidate, type ExtensionRun, type Skill } from '../../../../packages/contracts/tasks.js';
 import { validateFills } from '../../../../packages/contracts/page.js';
 import { parseImageArtifact } from '../../../../packages/contracts/image.js';
-import type { PageSnapshot } from './page-fields.js';
+import { notesExcerpt, type PageSnapshot } from './page-fields.js';
 import type { ThumbnailTarget } from './tools/thumbnail.js';
 import { browserTools } from './tools.js';
+
+const defaults: Record<Skill, string> = {
+  form: 'Draft suitable entries for the fields on this page. Leave fields blank if they require information you do not have.',
+  email: 'Draft a concise, professional email subject and body using the available page context. Do not invent recipients or personal details.',
+  research: 'Identify the main claims and supporting details on this page. Flag any open questions.',
+  notes: 'Summarize the key points of this page in short notes.',
+  video: 'Draft a video title and description using the available page context.',
+  thumbnail: 'Create a bold abstract editorial thumbnail with a wide composition and no lettering.'
+};
 
 // The isolated world owns DOM references. Makers receive metadata and opaque IDs only.
 (() => {
   const scope = globalThis as typeof globalThis & { hnInstalled?: boolean };
   if (scope.hnInstalled) return;
-  type Route = { name: string; endpoint: string; skill: string; accepted: number; rejected: number; score: number };
   const host = document.createElement('div');
-  host.id = 'hirenym-host';
+  host.id = 'hirepros-host';
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = `
     <style>
@@ -25,6 +33,9 @@ import { browserTools } from './tools.js';
       .bd textarea{min-height:64px}.bd button{font:inherit;font-weight:bold;padding:8px 12px;border-radius:8px;border:1px solid #1c352c;cursor:pointer;background:#d9f26b;color:#1c352c}
       .bd button.alt{background:transparent}.bd button:disabled{opacity:.5;cursor:default}
       .meta{font:11px/1.5 monospace;color:#4c6659;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+      fieldset{margin:10px 0 0;border:1px solid #9db3a4;border-radius:8px;padding:6px}
+      fieldset label{display:block;cursor:pointer;padding:6px;overflow-wrap:anywhere}fieldset label:has(:checked){background:#eef5dc}
+      fieldset small{display:block;margin-left:24px}
       .err{white-space:pre-wrap}.res{white-space:pre-wrap;background:#fff;border:1px solid #d8dfd2;border-radius:8px;padding:10px;max-height:240px;overflow:auto;font-size:13px}
       .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
       .tool{border-top:1px solid #d8dfd2;margin-top:12px;padding-top:10px}.tool summary{cursor:pointer;font-weight:bold}
@@ -32,12 +43,13 @@ import { browserTools } from './tools.js';
       .tool canvas{display:block;max-width:100%;height:auto;margin:8px 0}.tool pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
     </style>
     <div class="wrap" hidden>
-      <div class="hd">HireNym <button data-x aria-label="Close HireNym">×</button></div>
+      <div class="hd">HirePros <button data-x aria-label="Close HirePros">×</button></div>
       <div class="bd">
         <div class="meta" data-context></div>
-        <textarea data-task maxlength="4000" aria-label="Task" placeholder="What should the agent write on this page?"></textarea>
-        <select data-skill aria-label="Agent capability"><option value="auto">Detect capability</option><option value="form">Form filling</option><option value="notes">Page notes</option><option value="thumbnail">Generate thumbnail</option><option>email</option><option>video</option><option>research</option></select>
+        <select data-skill aria-label="Agent capability"><option value="auto">Detect from prompt</option><option value="form">Form filling</option><option value="email">Draft email</option><option value="research">Research this page</option><option value="notes">Page notes</option><option value="video">Draft video copy</option><option value="thumbnail">Generate thumbnail</option></select>
+        <textarea data-task maxlength="4000" aria-label="Optional instructions" placeholder="Choose an action above, or type a task to detect one."></textarea>
         <div class="row"><button data-route>Find best agent</button><button class="alt" data-scan>Scan page</button></div>
+        <fieldset data-offers hidden><legend>Ranked agents · price per request</legend><div data-list></div></fieldset>
         <div class="meta" data-meta></div>
         <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div></section>
         <div class="err" data-err role="status"></div>
@@ -68,7 +80,8 @@ import { browserTools } from './tools.js';
   const q = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySelector(s) as T;
   const taskEl = q<HTMLTextAreaElement>('[data-task]'), skillEl = q<HTMLSelectElement>('[data-skill]');
   const metaEl = q('[data-meta]'), resEl = q('[data-res]'), wrapEl = q('.wrap');
-  let snapshot: PageSnapshot | undefined, route: Route | undefined, run: ExtensionRun | undefined;
+  let snapshot: PageSnapshot | undefined, route: Candidate | undefined, run: ExtensionRun | undefined;
+  let reviewedTask = '';
   let busy = false, applied = false, rated = false, websiteRequest: string | undefined;
   let uploadTargets: ThumbnailTarget[] = [], uploadTarget: ThumbnailTarget | undefined;
   let thumbnailFile: File | undefined, preparingThumbnail = false, thumbnailApplied = false, thumbnailVersion = 0;
@@ -161,6 +174,7 @@ import { browserTools } from './tools.js';
   }
   function updateActions() {
     q('[data-actions]').hidden = !route;
+    q<HTMLFieldSetElement>('[data-offers]').disabled = busy || !!run;
     for (const action of ['route', 'scan']) q<HTMLButtonElement>(`[data-${action}]`).disabled = busy;
     q<HTMLButtonElement>('[data-run]').disabled = busy || !route || !!run;
     q<HTMLButtonElement>('[data-apply]').disabled = busy || !run?.fills?.length || applied;
@@ -170,21 +184,19 @@ import { browserTools } from './tools.js';
   }
   function reset() {
     route = undefined; run = undefined; applied = false; rated = false;
+    q('[data-offers]').hidden = true; q('[data-list]').replaceChildren();
     resEl.hidden = true; q('[data-fill-heading]').hidden = true; metaEl.textContent = ''; setErr(''); updateActions(); showDescriptions();
   }
   function scan() {
     reset();
-    const notes = skillEl.value === 'notes' || (skillEl.value === 'auto' && classify(taskEl.value) === 'notes');
-    snapshot = browserTools.fillForm.inspect(notes);
+    snapshot = browserTools.fillForm.inspect();
     scanUploads();
     const fields = snapshot.page.fields;
-    q('[data-context]').textContent = `${snapshot.page.title}\n${notes
-      ? `Page notes: ${snapshot.page.content?.length ?? 0} visible characters will be sent with this task.`
-      : fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found. You can still generate notes or an image.'}\nPage labels and format are shared for this task. Existing field values stay here.`;
+    q('[data-context]').textContent = `${snapshot.page.title}\n${fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found. You can still generate notes or an image.'}\nPage labels and format are shared for this task. Existing field values stay here.`;
   }
   async function post<T>(path: string, body: unknown): Promise<T> {
     const response = await chrome.runtime.sendMessage({ kind: 'agent-api', path, body });
-    if (!response || response.error) throw Error(response?.error || 'Reload this page and reopen HireNym.');
+    if (!response || response.error) throw Error(response?.error || 'Reload this page and reopen HirePros.');
     return response.data as T;
   }
   function toggle(show: boolean) {
@@ -199,17 +211,44 @@ import { browserTools } from './tools.js';
     window.postMessage({ type: 'hn:result', id: websiteRequest, payload, error }, location.origin);
     websiteRequest = undefined;
   }
-  taskEl.oninput = reset; skillEl.onchange = reset;
+  taskEl.oninput = reset;
+  skillEl.onchange = () => {
+    reset();
+    taskEl.placeholder = isSkill(skillEl.value) ? `Optional instructions. Default: ${defaults[skillEl.value]}`
+      : 'Choose an action above, or type a task to detect one.';
+  };
   q('[data-scan]').onclick = scan;
   q('[data-x]').onclick = () => { toggle(false); finishWebsite(undefined, 'Request cancelled.'); };
   q('[data-route]').onclick = async () => {
     if (busy) return;
     scan(); busy = true; updateActions();
     try {
-      route = await post<Route>('route', { task: taskEl.value, skill: skillEl.value, page: snapshot!.page });
-      metaEl.textContent = `${route.name} · ${route.skill} · score ${(route.score * 100).toFixed(0)}% (${route.accepted}✓/${route.rejected}✗)\n${route.endpoint}`;
+      reviewedTask = taskEl.value.trim() || (isSkill(skillEl.value) ? defaults[skillEl.value] : '');
+      if (!reviewedTask) throw Error('Choose an action, or type a task to detect one.');
+      const { candidates } = await post<{ candidates: Candidate[] }>('route', { task: reviewedTask, skill: skillEl.value, page: snapshot!.page });
+      route = candidates[0];
+      if (!route) throw Error('No matching agents.');
+      const destination = (candidate: Candidate) => { metaEl.textContent = `${candidate.name} · ${candidate.skill}\nDestination: ${candidate.endpoint}`; };
+      destination(route);
+      if (route.skill === 'notes') {
+        if (location.href !== snapshot!.url) throw Error('The page changed. Find the best agent again.');
+        const content = notesExcerpt(snapshot!.page);
+        q('[data-context]').textContent = `Page notes: ${content.length} visible characters will be sent when you click Run.`;
+        if (!content) throw Error('No readable page text found. Wait for the content to load, then click Find best agent again. Text inside an editor, frame, or canvas may not be readable.');
+        snapshot!.page.content = content;
+      }
       if (route.skill === 'thumbnail') setErr('Thumbnail prompts go to the free Pollinations service and may be publicly cached. Only your prompt is sent; page text is not used.');
-    } catch (error) { setErr(error instanceof Error ? error.message : 'Route failed.'); }
+      candidates.forEach((candidate, i) => {
+        const label = document.createElement('label'), radio = document.createElement('input'), detail = document.createElement('small');
+        radio.type = 'radio'; radio.name = 'agent-offer'; radio.checked = i === 0;
+        const votes = candidate.accepted + candidate.rejected;
+        detail.textContent = `Score ${Math.round(candidate.score * 100)}% · ${votes ? `${candidate.accepted}/${votes} accepted` : 'not yet rated'} · ${candidate.quote}`;
+        radio.onchange = () => { route = candidate; destination(candidate); };
+        label.append(radio, ` ${i + 1}. ${candidate.name}`, detail);
+        q('[data-list]').append(label);
+      });
+      q('[data-offers]').hidden = false;
+    } catch (error) { route = undefined; setErr(error instanceof Error ? error.message : 'Route failed.'); }
     finally { busy = false; updateActions(); }
   };
   q('[data-run]').onclick = async () => {
@@ -217,7 +256,7 @@ import { browserTools } from './tools.js';
     busy = true; setErr('Generating… local models and free image requests may take a minute.'); updateActions();
     try {
       const output = await post<ExtensionRun>('run', {
-        task: taskEl.value, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page
+        task: reviewedTask, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page
       });
       output.fills = validateFills(output.fills ?? [], snapshot.page);
       output.image = parseImageArtifact(output.image);

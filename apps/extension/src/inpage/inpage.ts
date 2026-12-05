@@ -1,9 +1,10 @@
 // MAIN world: page-facing provider. Resolves with the agent payload after the
 // in-page panel runs the task and fills fields.
 (() => {
-  const page = window as Window & { hirenym?: { request(task:string):Promise<unknown> } };
-  if (page.hirenym) return;
-  page.hirenym = { request(task) {
+  type Provider = { request(task:string):Promise<unknown> };
+  const page = window as Window & { hirepros?: Provider; hirenym?: Provider };
+  if (page.hirepros) return;
+  page.hirepros = { request(task) {
     if (typeof task !== 'string' || !task.trim() || task.length > 4000) return Promise.reject(Error('Enter a brief of 1-4000 characters.'));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -18,5 +19,7 @@
       window.postMessage({ type: 'hn:request', id, task }, location.origin);
     });
   } };
+  page.hirenym ??= page.hirepros;
+  window.dispatchEvent(new Event('hirepros:ready'));
   window.dispatchEvent(new Event('hirenym:ready'));
 })();

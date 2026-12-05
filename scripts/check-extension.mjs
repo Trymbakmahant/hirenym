@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 
-const profile = await mkdtemp(join(tmpdir(), 'hirenym-browser-'));
+const profile = await mkdtemp(join(tmpdir(), 'hirepros-browser-'));
 const browser = spawn(process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
   '--headless=new', '--no-first-run', '--no-default-browser-check',
   '--enable-unsafe-extension-debugging', '--remote-debugging-port=0',
@@ -61,12 +61,12 @@ try {
       if (await evaluate(session, `Boolean(${expression})`)) return;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    const status = await evaluate(session, `document.querySelector('#hirenym-host')?.shadowRoot?.querySelector('[data-err]')?.textContent`);
+    const status = await evaluate(session, `document.querySelector('#hirepros-host')?.shadowRoot?.querySelector('[data-err]')?.textContent`);
     throw Error(`Timed out waiting for ${expression}. Panel status: ${status || '(none)'}`);
   }
   const { id } = await call('Extensions.loadUnpacked', { path: resolve('apps/extension/dist') });
   const maker = await page('http://127.0.0.1:4174/');
-  const panel = `(document.querySelector('#hirenym-host')?.shadowRoot)`;
+  const panel = `(document.querySelector('#hirepros-host')?.shadowRoot)`;
   const field = selector => `${panel}.querySelector('${selector}')`;
   await wait(maker, panel);
   assert.equal(await evaluate(maker, `${field('.wrap')}.hidden`), true);
@@ -99,7 +99,7 @@ try {
   await call('Network.enable', { maxPostDataSize: 65536 }, worker);
   if (process.argv.includes('--local-agents')) {
     if (!process.argv.includes('--image-only')) {
-      await evaluate(maker, `${field('[data-skill]')}.value = 'form'; ${field('[data-task]')}.value = 'Write a short title and description for a beginner video explaining ENS names.'; ${field('[data-route]')}.click()`);
+      await evaluate(maker, `${field('[data-skill]')}.value = 'form'; ${field('[data-task]')}.value = ' '; ${field('[data-route]')}.click()`);
       await wait(maker, `!${field('[data-run]')}.disabled`);
       assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /form.local.demo/);
       await evaluate(maker, `${field('[data-run]')}.click()`);
@@ -111,8 +111,9 @@ try {
       console.log('Real Ollama form generation → validated preview → page fill passed.');
       await evaluate(maker, `
         window.titleBeforeNotes = document.querySelector('#title').value;
-        document.body.insertAdjacentHTML('beforeend', '<article id="notes-source"><h1>ENS guide</h1><p>ENS maps human-readable names to blockchain addresses. Names can also publish text records pointing to an agent endpoint. HireNym uses these records to find makers. Reputation comes from completed-job feedback.</p><textarea aria-label="Private draft">PRIVATE-NOTES-CONTROL</textarea><p hidden>HIDDEN-NOTES-TEXT</p></article>');
-        ${field('[data-skill]')}.value = 'notes'; ${field('[data-task]')}.value = 'Summarize this page in three short notes.'; ${field('[data-route]')}.click();
+        document.body.insertAdjacentHTML('beforeend', '<article id="notes-source"><h1>ENS guide</h1><p>ENS maps human-readable names to blockchain addresses. Names can also publish text records pointing to an agent endpoint. HirePros uses these records to find makers. Reputation comes from completed-job feedback.</p><textarea aria-label="Private draft">PRIVATE-NOTES-CONTROL</textarea><p hidden>HIDDEN-NOTES-TEXT</p></article>');
+        document.body.prepend(document.createElement('main'));
+        ${field('[data-skill]')}.value = 'auto'; ${field('[data-task]')}.value = 'Research what this page says about ENS.'; ${field('[data-route]')}.click();
       `);
       await wait(maker, `!${field('[data-run]')}.disabled`);
       await evaluate(maker, `${field('[data-run]')}.click()`);
@@ -121,6 +122,7 @@ try {
       assert.equal(await evaluate(maker, `document.querySelector('#title').value === window.titleBeforeNotes`), true);
       assert.equal(await evaluate(maker, `${field('[data-apply]')}.disabled`), true);
       const excerpt = requests.at(-1).page.content;
+      assert.equal(requests.at(-1).task, 'Research what this page says about ENS.');
       assert.match(excerpt, /human-readable names/);
       assert.ok(!excerpt.includes('PRIVATE-NOTES-CONTROL') && !excerpt.includes('HIDDEN-NOTES-TEXT'));
       console.log('Real Ollama page notes passed; hidden text and editable values were excluded, and no fields changed.');
@@ -144,9 +146,14 @@ try {
   await evaluate(maker, `${field('[data-task]')}.value = 'Write a description about ENS'; ${field('[data-route]')}.click()`);
   await wait(maker, `!${field('[data-run]')}.disabled`);
   assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /video/);
+  assert.equal(await evaluate(maker, `${field('[data-list]')}.children.length`), 2);
+  assert.match(await evaluate(maker, `${field('[data-list]')}.textContent`), /Score \d+%.*Free \/ request/);
+  await evaluate(maker, `${field('[data-list]')}.querySelectorAll('input')[1].click()`);
+  const selectedName = await evaluate(maker, `${field('[data-meta]')}.textContent.split(' · ')[0]`);
   assert.equal(await evaluate(maker, `getComputedStyle(${field('[data-actions]')}).display === 'none'`), false);
   await evaluate(maker, `${field('[data-run]')}.click()`);
   await wait(maker, `!${field('[data-apply]')}.disabled`);
+  assert.equal(requests.at(-1).name, selectedName);
   assert.deepEqual(requests.at(-1).page.fields.map(field => field.label), ['Title', 'Description']);
   assert.equal(requests.at(-1).page.fields[0].maxLength, 100);
   assert.equal(await evaluate(maker, `document.querySelector('#title').value`), '');
