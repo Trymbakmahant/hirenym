@@ -1,9 +1,10 @@
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
+import { request as loopbackRequest } from 'node:http';
 import ipaddr from 'ipaddr.js';
 import type { Agent, TaskResult } from '../../packages/contracts/tasks.js';
 import { legacyFills, validateFills, type PageContext } from '../../packages/contracts/page.js';
-import { parseImageArtifact } from '../../packages/contracts/image.js';
+import { parseImageArtifact, type ImageBrief } from '../../packages/contracts/image.js';
 
 export function publicIP(address: string) {
   return ipaddr.process(address).range() === 'unicast';
@@ -31,30 +32,38 @@ export function x402Quote(header: unknown): string {
   } catch { /* A missing or malformed price is never a free offer. */ }
   return unknownQuote;
 }
-export async function previewQuote(agent: Agent): Promise<string> {
-  if (agent.demo) return 'Free / request (local demo)';
+function allowedDemo(agent: Agent) {
+  return agent.endpoint === 'http://127.0.0.1:4174/task' ||
+    (['form','notes','thumbnail'].includes(agent.skill) && agent.endpoint === `http://127.0.0.1:4175/agents/${agent.skill}`);
+}
+export async function requestQuote(agent: Agent, brief: string): Promise<string | undefined> {
   try {
-    const target = await destination(agent.endpoint);
-    // HEAD carries no task, page metadata, credentials or payment proof.
-    return await new Promise<string>((resolve, reject) => {
-      const req = request({ ...target, method: 'HEAD', agent: false, signal: AbortSignal.timeout(2500),
-        headers: { Host: new URL(agent.endpoint).host } }, res => {
-        resolve(res.statusCode === 402 ? x402Quote(res.headers['payment-required']) : unknownQuote);
-        res.resume();
+    const url = new URL(agent.endpoint);
+    if (agent.demo && !allowedDemo(agent)) return;
+    const target = agent.demo ? { hostname: url.hostname, port: url.port } : await destination(agent.endpoint);
+    return await new Promise<string | undefined>((resolve, reject) => {
+      const req = (agent.demo ? loopbackRequest : request)({ ...target, path: `${url.pathname.replace(/\/$/, '')}/quote`,
+        method: 'POST', agent: false, signal: AbortSignal.timeout(4000),
+        headers: { Host: url.host, 'Content-Type': 'application/json' } }, res => {
+        // A free bid must be explicit. A generic HTTP 200 is not a price.
+        const price = res.statusCode === 402 ? x402Quote(res.headers['payment-required'])
+          : res.statusCode === 200 && res.headers['hirepros-price'] === '0' ? 'Free / request' : undefined;
+        res.destroy();
+        resolve(price === unknownQuote ? undefined : price);
       });
       req.on('error', reject);
-      req.end();
+      req.end(brief);
     });
-  } catch { return unknownQuote; }
+  } catch { return undefined; }
 }
-export async function dispatch(agent: Agent, task: string, page?: PageContext): Promise<TaskResult> {
-  const payload = JSON.stringify({ task, skill: agent.skill, page });
+export async function dispatch(agent: Agent, task: string, page?: PageContext, image?: ImageBrief, sourceText?: string): Promise<TaskResult> {
+  const payload = JSON.stringify({ task, skill: agent.skill, page, image, sourceText });
   const maxBytes = agent.skill === 'thumbnail' ? 3_000_000 : 32768;
   let raw: string;
   if (agent.demo) {
     // Explicitly allow only the developer-controlled local services.
     const local = ['form', 'notes', 'thumbnail'].includes(agent.skill) && agent.endpoint === `http://127.0.0.1:4175/agents/${agent.skill}`;
-    if (!local && agent.endpoint !== 'http://127.0.0.1:4174/task') throw Error('Unknown local maker destination.');
+    if (!allowedDemo(agent)) throw Error('Unknown local maker destination.');
     const res = await fetch(agent.endpoint, { method: 'POST', body: payload,
       headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(local ? 180000 : 8000) });
     if (!res.ok) {

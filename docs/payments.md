@@ -1,13 +1,20 @@
 # Paying a maker: proposed testnet flow
 
 Price previews are implemented; checkout and settlement are design only.
-Find best agent compares up to five enabled skill matches by smoothed acceptance score.
-Local makers are free. For live makers the registry sends a read-only HEAD to
-their ENS-resolved task URL without a brief. A maker can answer 402 with the
-x402 v2 base64 `PAYMENT-REQUIRED` header. The panel shows the first supported
-exact offer in token atomic units with asset and network; it does not guess token
-decimals. POST-only challenges or unavailable prices show "Quote unavailable",
-never "Free". This preview is not a binding checkout quote.
+**Request agent quotes** invites every enabled listing in the user's directory
+(eight at a time). Makers implement `POST <task-path>/quote`, separate from
+task execution. The JSON brief contains `maker`, `task`, `skill`, `fieldCount`
+and, for images, `image: {ratio, changes, hasReference}`. Do not generate
+content, charge a wallet or record a completed run at this endpoint.
+
+Return HTTP 204 to decline, 200 with `HirePros-Price: 0` for a free bid, or
+402 with a base64 x402 v2 `PAYMENT-REQUIRED` header for a paid bid. The panel
+compares eligible bids by rating and displays the first supported exact price
+in atomic units with asset and network. Missing prices and failed requests
+are not offers. Makers without `/quote` must implement it to participate.
+Page excerpts, field descriptors and reference bytes are not broadcast.
+Run sends them only to the selected maker after verifying its current listing
+and five-minute bid ticket. This preview is not authorization to spend.
 
 The example is free, does not ask for a wallet, and does
 not accept payment proofs. Start with direct user-to-agent payments, without

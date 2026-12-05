@@ -55,7 +55,13 @@ Reload HirePros in `chrome://extensions`, refresh the website, then press
 
 1. **Form filling:** open the example website. Choose Form filling and ask
    “Write a friendly title and description for a video explaining ENS names.”
-   Find best agent → Run task → review → Apply to page.
+   Optionally attach one UTF-8 `.md`/`.markdown` file or unlocked, text-based `.pdf`
+   under **Source document**. Instructions are optional. Bids include the format
+   and byte count, never a filename or document text. The local registry verifies
+   the file against the quote and extracts text in memory on Run; the selected
+   maker receives `sourceText`, not the original file. Use only a maker you trust.
+   Limits: 2 MiB, 12,000 extracted characters and 40 PDF pages; no OCR.
+   Request agent quotes → choose by rating and price → Run task → review → Apply to page.
 2. **Page notes:** open an article or documentation page. Choose Page notes
    and ask “Summarize this page in five short notes.” The panel shows how much
    page text will be sent. Run and read/copy the result; no form values change.
@@ -78,7 +84,13 @@ local machine with the default configuration.
 
 The image agent uses [Pollinations Classic](https://github.com/pollinations/pollinations/blob/master/APIDOCS.md).
 Its current documented free limits are one image at a time, at least 45 seconds
-apart per IP, with a maximum image area of 768×768. This adapter requests 768×432.
+apart per IP, with a maximum image area of 768×768. Choose wide (768×432),
+square (768×768) or portrait (432×768). For a new image, the task and change
+instructions go to Pollinations. With a reference, the built-in maker instead
+uses local Ollama to interpret edit instructions and Sharp to crop, adjust color
+or brightness, mirror, soften or sharpen the supplied pixels. This is not
+generative object replacement. The panel downscales and re-encodes references
+as JPEGs. Makers bidding on the task see whether a reference exists, not its pixels.
 Free images may include a Pollinations logo. Availability and limits can change;
 the service has no uptime guarantee. Prompts/results may be publicly cached, so
 do not include confidential information. Only the explicit image prompt is sent;

@@ -70,6 +70,14 @@ try {
   const field = selector => `${panel}.querySelector('${selector}')`;
   await wait(maker, panel);
   assert.equal(await evaluate(maker, `${field('.wrap')}.hidden`), true);
+  assert.equal(await evaluate(maker, `${field('[data-bot]')}.getBoundingClientRect().width`), 52);
+  await evaluate(maker, `${field('[data-bot]')}.click()`);
+  assert.equal(await evaluate(maker, `${field('.wrap')}.dataset.step`), 'ask');
+  assert.equal(await evaluate(maker, `${field('[data-tool="upload_thumbnail"]')}.getClientRects().length`), 0);
+  await evaluate(maker, `${field('[data-size]')}.click()`);
+  assert.equal(await evaluate(maker, `${field('[data-size]')}.getAttribute('aria-pressed')`), 'true');
+  assert.ok(await evaluate(maker, `${field('[data-tool="upload_thumbnail"]')}.getClientRects().length`));
+  await evaluate(maker, `${field('[data-size]')}.click(); ${field('[data-bot]')}.click()`);
 
   const popup = await page(`chrome-extension://${id}/index.html`);
   await wait(popup, `document.querySelector('button')`);
@@ -86,7 +94,7 @@ try {
   await wait(maker, `!${field('.wrap')}.hidden`);
   console.log('Panel opens, closes, and reopens through the background worker.');
 
-  const requests = [];
+  const requests = [], quotes = [];
   const workerTarget = (await call('Target.getTargets')).targetInfos.find(target => target.url === `chrome-extension://${id}/background.js`);
   const worker = (await call('Target.attachToTarget', { targetId: workerTarget.targetId, flatten: true })).sessionId;
   socket.addEventListener('message', event => {
@@ -95,15 +103,47 @@ try {
       && data.params.request.url.endsWith('/api/ext/run') && data.params.request.postData) {
       requests.push(JSON.parse(data.params.request.postData));
     }
+    if (data.sessionId === worker && data.method === 'Network.requestWillBeSent'
+      && data.params.request.url.endsWith('/api/ext/route') && data.params.request.postData) quotes.push(JSON.parse(data.params.request.postData));
   });
   await call('Network.enable', { maxPostDataSize: 65536 }, worker);
   if (process.argv.includes('--local-agents')) {
-    if (!process.argv.includes('--image-only')) {
+    if (process.argv.includes('--documents')) {
+      const fixture = await page('about:blank');
+      await evaluate(fixture, `document.body.textContent = 'Title: Copper Heron'`);
+      const pdf = (await call('Page.printToPDF', {}, fixture)).data;
+      for (const [ext, value, encoded] of [['md','Silver Finch',Buffer.from('# Profile\\nTitle: Silver Finch'.replace('\\n','\n')).toString('base64')],
+        ['pdf','Copper Heron',pdf]]) {
+        await evaluate(maker, `(() => {
+          const skill = ${field('[data-skill]')}; skill.value = 'form'; skill.dispatchEvent(new Event('change'));
+          document.querySelector('#title').value = '';
+          ${field('[data-task]')}.value = 'Copy the title from the attached document into the Title field exactly.';
+          const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob('${encoded}'), c=>c.charCodeAt(0))], 'private.${ext}'));
+          const picker = ${field('[data-document]')}; picker.files = dt.files; picker.dispatchEvent(new Event('change'));
+          ${field('[data-route]')}.click();
+        })()`);
+        await wait(maker, `!${field('[data-run]')}.disabled`);
+        assert.equal(quotes.at(-1).document.format, ext);
+        assert.ok(!('documentData' in quotes.at(-1)) && !JSON.stringify(quotes.at(-1)).includes('private.'));
+        await evaluate(maker, `${field('[data-run]')}.click()`);
+        await wait(maker, `!${field('[data-apply]')}.disabled`, 180000);
+        assert.equal(await evaluate(maker, `document.querySelector('#title').value`), '');
+        await evaluate(maker, `${field('[data-apply]')}.click()`);
+        assert.equal(await evaluate(maker, `document.querySelector('#title').value`), value);
+        console.log(`${ext}: document fact filled only after Apply.`);
+      }
+    } else if (!process.argv.includes('--image-only')) {
       await evaluate(maker, `${field('[data-skill]')}.value = 'form'; ${field('[data-task]')}.value = ' '; ${field('[data-route]')}.click()`);
       await wait(maker, `!${field('[data-run]')}.disabled`);
       assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /form.local.demo/);
+      assert.equal(await evaluate(maker, `${field('.wrap')}.dataset.step`), 'choose');
+      assert.equal(await evaluate(maker, `${field('[data-task]')}.getClientRects().length`), 0);
+      assert.equal(await evaluate(maker, `${field('[data-accept]')}.getClientRects().length`), 0);
       await evaluate(maker, `${field('[data-run]')}.click()`);
       await wait(maker, `!${field('[data-apply]')}.disabled`, 180000);
+      assert.equal(await evaluate(maker, `${field('.wrap')}.dataset.step`), 'result');
+      assert.equal(await evaluate(maker, `${field('[data-run]')}.getClientRects().length`), 0);
+      assert.ok(await evaluate(maker, `${field('[data-apply]')}.getClientRects().length`));
       assert.equal(await evaluate(maker, `document.querySelector('#title').value`), '');
       await evaluate(maker, `${field('[data-apply]')}.click()`);
       assert.ok(await evaluate(maker, `document.querySelector('#title').value.length > 0`));
@@ -127,7 +167,27 @@ try {
       assert.ok(!excerpt.includes('PRIVATE-NOTES-CONTROL') && !excerpt.includes('HIDDEN-NOTES-TEXT'));
       console.log('Real Ollama page notes passed; hidden text and editable values were excluded, and no fields changed.');
     }
-    if (!process.argv.includes('--text-only')) {
+    if (process.argv.includes('--reference')) {
+      await evaluate(maker, `(async () => {
+        const skill = ${field('[data-skill]')}; skill.value = 'thumbnail'; skill.dispatchEvent(new Event('change'));
+        ${field('[data-task]')}.value = '';
+        ${field('[data-ratio]')}.value = '9:16'; ${field('[data-changes]')}.value = 'Make the image grayscale';
+        const c = document.createElement('canvas'); c.width = 120; c.height = 120;
+        const ctx = c.getContext('2d'); ctx.fillStyle = '#ff4400'; ctx.fillRect(0,0,120,120);
+        const file = new File([await new Promise(r => c.toBlob(r))], 'reference.png', {type:'image/png'});
+        const dt = new DataTransfer(); dt.items.add(file); ${field('[data-reference]')}.files = dt.files;
+        ${field('[data-route]')}.click();
+      })()`);
+      await wait(maker, `!${field('[data-run]')}.disabled`);
+      assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /1 bids? from 3 invited/);
+      await evaluate(maker, `${field('[data-run]')}.click()`);
+      await wait(maker, `${field('[data-err]')}.textContent.includes('Image ready')`, 180000);
+      const canvas = field('[data-thumbnail-preview]');
+      assert.equal(await evaluate(maker, `${canvas}.width < ${canvas}.height`), true);
+      const pixel = await evaluate(maker, `Array.from(${canvas}.getContext('2d').getImageData(5,5,1,1).data)`);
+      assert.ok(Math.abs(pixel[0]-pixel[2]) < 4 && pixel[0] > 20);
+      console.log('Reference image → three invitations → portrait grayscale edit passed.');
+    } else if (!process.argv.includes('--text-only') && !process.argv.includes('--documents')) {
       await evaluate(maker, `${field('[data-skill]')}.value = 'thumbnail'; ${field('[data-task]')}.value = 'Create a thumbnail of a friendly green robot painting, bold shapes, dark background, wide composition, no lettering.'; ${field('[data-route]')}.click()`);
       await wait(maker, `!${field('[data-run]')}.disabled`);
       assert.match(await evaluate(maker, `${field('[data-err]')}.textContent`), /Pollinations/);
@@ -146,6 +206,7 @@ try {
   await evaluate(maker, `${field('[data-task]')}.value = 'Write a description about ENS'; ${field('[data-route]')}.click()`);
   await wait(maker, `!${field('[data-run]')}.disabled`);
   assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /video/);
+  assert.match(await evaluate(maker, `${field('[data-meta]')}.textContent`), /2 bids from 6 invited/);
   assert.equal(await evaluate(maker, `${field('[data-list]')}.children.length`), 2);
   assert.match(await evaluate(maker, `${field('[data-list]')}.textContent`), /Score \d+%.*Free \/ request/);
   await evaluate(maker, `${field('[data-list]')}.querySelectorAll('input')[1].click()`);

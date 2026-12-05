@@ -1,12 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { classify, isSkill, localSkill, rankedAgents, score, selectAgent, type Candidate } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
+import { imageBrief } from '../../packages/contracts/image.js';
+import { documentInfo, maxDocumentBytes } from '../../packages/contracts/document.js';
+import { extractDocument } from './document.js';
 import { resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
-import { dispatch, previewQuote } from './dispatch.js';
+import { dispatch, requestQuote } from './dispatch.js';
 
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
@@ -20,6 +23,7 @@ for (const [path, file, type] of [
   ['/style.css', 'style.css', 'text/css'], ['/console.css','console.css','text/css'], ['/dashboard.js', 'dashboard.js', 'text/javascript']
 ]) assets.set(path, { bytes: readFileSync(new URL(file, import.meta.url)), type });
 const live = async (name: unknown) => taskAgent(await resolveAgent(name));
+const bidKey = randomBytes(32);
 
 createServer(async (req, res) => {
   function reply(status: number, body: unknown) {
@@ -59,7 +63,9 @@ createServer(async (req, res) => {
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 65536) return reply(413, { error: 'Request too large.' });
+      const imageRequest = path === '/api/ext/route' || path === '/api/ext/run';
+      const limit = path === '/api/ext/run' ? 4 * Math.ceil(maxDocumentBytes / 3) + 160000 : imageRequest ? 500000 : 65536;
+      if (size > limit) return reply(413, { error: 'Request too large.' });
       chunks.push(chunk);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -94,19 +100,34 @@ createServer(async (req, res) => {
       let skill = body.skill === 'auto' || body.skill === undefined ? classify(body.task, page) : body.skill;
       if (!isSkill(skill)) return reply(400, { error: 'Unknown capability.' });
       if (localAgents) skill = localSkill(skill);
+      const image = imageBrief(body.image);
+      const doc = documentInfo(body.document);
+      if (doc && skill !== 'form') return reply(400, { error: 'Choose Form filling to attach a document.' });
+      if (body.documentData !== undefined && (!doc || path !== '/api/ext/run')) return reply(400, { error: 'Send document contents only on Run.' });
+      if (image && skill !== 'thumbnail') return reply(400, { error: 'Image settings require a thumbnail task.' });
+      const brief = JSON.stringify({ task: body.task, skill, fieldCount: page?.fields.length ?? 0,
+        document: doc && { format: doc.format, bytes: doc.bytes },
+        image: image && { ratio: image.ratio, changes: image.changes, hasReference: !!image.reference } });
+      const fingerprint = createHash('sha256').update(brief).update(image?.reference?.base64 || '').update(doc?.sha256 || '').digest('hex');
+      const sign = (name: string, endpoint: string, expiry: number) => createHmac('sha256', bidKey)
+        .update(JSON.stringify([owner, fingerprint, name, endpoint, expiry])).digest('hex');
       const matches = rankedAgents(list, skill);
-      if (!matches.length) return reply(404, { error: `No enabled ${skill} agent.` });
       if (path === '/api/ext/route') {
-        const offers = await Promise.allSettled(matches.slice(0, 5).map(async listing => {
-          const maker = listing.demo ? listing : await live(listing.name);
-          if (maker.skill !== skill) throw Error('Capability changed.');
-          const { name, endpoint } = maker;
-          return { name, endpoint, skill: maker.skill, accepted: listing.accepted, rejected: listing.rejected,
-            score: score(listing), quote: await previewQuote(maker) } satisfies Candidate;
-        }));
-        const candidates = offers.flatMap(offer => offer.status === 'fulfilled' ? [offer.value] : []);
-        if (!candidates.length) return reply(409, { error: 'Matching makers could not be verified. Preview again.' });
-        return reply(200, { ...candidates[0], candidates });
+        const enabled = list.filter(agent => agent.enabled);
+        const candidates: Candidate[] = [];
+        for (let i = 0; i < enabled.length; i += 8) {
+          await Promise.allSettled(enabled.slice(i, i + 8).map(async listing => {
+            const maker = listing.demo ? listing : await live(listing.name);
+            const quote = await requestQuote(maker, JSON.stringify({ maker: maker.name, ...JSON.parse(brief) }));
+            if (!quote || maker.skill !== skill) return;
+            const expiry = Date.now() + 300000;
+            candidates.push({ name: maker.name, endpoint: maker.endpoint, skill: maker.skill, accepted: listing.accepted,
+              rejected: listing.rejected, score: score(listing), quote, ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry)}` });
+          }));
+        }
+        candidates.sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
+        if (!candidates.length) return reply(409, { error: `No eligible bids for ${skill} from ${enabled.length} enabled makers. Try again or change the brief.` });
+        return reply(200, { ...candidates[0], candidates, invited: enabled.length });
       }
       const chosen = matches.find(agent => agent.name === body.name);
       if (!chosen) return reply(409, { error: 'Selected agent is no longer available. Preview again.' });
@@ -116,7 +137,11 @@ createServer(async (req, res) => {
       if (body.name !== current.name || body.endpoint !== current.endpoint) {
         return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
       }
-      const output = await dispatch(current, body.task, page);
+      const expiry = Number(typeof body.ticket === 'string' && body.ticket.split('.')[0]);
+      if (expiry <= Date.now() || body.ticket !== `${expiry}.${sign(current.name, current.endpoint, expiry)}`)
+        return reply(409, { error: 'Bid expired or brief changed. Request fresh quotes.' });
+      const sourceText = doc ? await extractDocument(doc, body.documentData) : undefined;
+      const output = await dispatch(current, body.task, page, image, sourceText);
       return reply(200, { ...output, id: directory.record(owner, current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });

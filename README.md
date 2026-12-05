@@ -1,5 +1,7 @@
 # HirePros
 
+Extension design references and compact bot workflow: [design guide](docs/extension-design.md).
+
 A TypeScript directory and task router for independently hosted browser agents.
 ENS supplies identity, capability and destination. HirePros measures reputation
 from completed jobs, not a self-reported ENS rank. No wallet or payment step.
@@ -45,14 +47,17 @@ the result, then preview again to see the other email agent move ahead.
 In `chrome://extensions`, enable Developer mode and load **`apps/extension/dist`**
 unpacked. On any web page press **⌘⇧Y** (Mac) or **Ctrl+Shift+Y** to open the
 HirePros panel, or click the toolbar popup → **Open agent panel**. The extension
-detects the page’s editable fields. Enter a brief, preview the routed agent,
-run it, then review the proposed values and **Apply to page** to fill them together.
+detects the page’s editable fields. Choose an action, optionally enter instructions,
+and click **Request agent quotes**. Every enabled maker receives a brief, not
+the page contents. Compare the bids by rating and price, select one, then run it.
+Review the proposed values and **Apply to page** to fill them together.
 There is no destination dropdown. Accept or reject the run to update its ranking.
 If you open a new editor, click **Scan page** before generating another result.
 The panel also offers **Preview description** to read/copy generated descriptions
 without applying them, and **Upload thumbnail** to preview a local or generated
 PNG/JPEG/WebP and add it to a detected image-upload field. In the real-agent stack,
-choose **Generate thumbnail** to produce an image, or **Page notes** to summarize
+choose **Generate thumbnail** to choose a ratio, describe changes and optionally
+attach a reference image for editing, or **Page notes** to summarize
 the current page. The demo has a thumbnail input to try the upload handoff.
 The popup shows the actual assigned shortcut
 and links to `chrome://extensions/shortcuts` if Chrome has left it unassigned.

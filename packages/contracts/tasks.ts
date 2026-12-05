@@ -17,7 +17,7 @@ export interface Snapshot {
   localAgents?: boolean;
 }
 export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number }
-export interface Candidate extends Route { score: number; quote: string }
+export interface Candidate extends Route { score: number; quote: string; ticket: string }
 export interface TaskResult {
   result: string;
   fields?: Record<string, string>;

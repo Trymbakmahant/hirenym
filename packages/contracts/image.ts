@@ -3,6 +3,18 @@ export interface ImageArtifact {
   fileName: string;
   base64: string;
 }
+export const ratios = { '16:9': [768, 432], '1:1': [768, 768], '9:16': [432, 768] } as const;
+export interface ImageBrief { ratio: keyof typeof ratios; changes: string; reference?: ImageArtifact }
+export function imageBrief(value: unknown): ImageBrief | undefined {
+  if (value === undefined) return undefined;
+  const b = value as Partial<ImageBrief> | null;
+  if (!b || typeof b.ratio !== 'string' || !Object.hasOwn(ratios, b.ratio) || typeof b.changes !== 'string' || b.changes.length > 800)
+    throw Error('Choose a supported image ratio and keep changes under 800 characters.');
+  const reference = parseImageArtifact(b.reference);
+  if (reference && (reference.mimeType !== 'image/jpeg' || reference.base64.length > 400000 || !reference.base64.startsWith('/9j/')))
+    throw Error('Reference must be a JPEG preview under 300 KB.');
+  return { ratio: b.ratio, changes: b.changes, reference };
+}
 export function parseImageArtifact(value: unknown): ImageArtifact | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== 'object') throw Error('Invalid agent image.');

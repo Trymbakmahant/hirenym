@@ -100,8 +100,9 @@ Existing field values remain in a local snapshot and are not sent. URL queries,
 fragments, cookies, and the full DOM are not sent.
 
 Scan runs on opening the panel and before route preview, not continuously in the
-background. The registry receives metadata during routing; the maker receives it
-only on Run. Metadata is bounded to 24,000 characters and stripped to known keys.
+background. The registry receives metadata during routing, but bidders receive
+only the [quote brief](payments.md). The selected maker gets the full task context
+on Run. Page metadata is bounded to 24,000 characters and stripped to known keys.
 Unknown or duplicate response IDs, invalid dropdown values and overlong strings
 are rejected. Metadata and generated text are not stored with analytics.
 
@@ -155,5 +156,5 @@ characters) when explicitly selected, or when the task is classified as a
 summary/notes request. It reads visible article/main text, excludes controls,
 editable values and navigation, and displays the character count before Run.
 Notes are displayed as text and always return `fills: []`. Form tasks do not
-capture page body text. The image agent uses only the explicit prompt, not the
-page excerpt.
+capture page body text. The image agent uses the prompt and image brief (ratio,
+changes, optional reference), not the page excerpt.

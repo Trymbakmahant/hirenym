@@ -6,12 +6,16 @@ import { parsePageContext, type FieldFill } from '../../packages/contracts/page.
 const page = readFileSync(new URL('./draft.html', import.meta.url));
 const script = readFileSync(new URL('./draft.js', import.meta.url));
 createServer(async (req, res) => {
-  if (req.method === 'POST' && req.url === '/task') {
+  if (req.method === 'POST' && (req.url === '/task' || req.url === '/task/quote')) {
     try {
       let body = '';
       for await (const chunk of req) { body += chunk; if (Buffer.byteLength(body) > 65536) throw Error(); }
-      const { task, skill, page: rawPage } = JSON.parse(body);
+      const { task, skill, page: rawPage, maker } = JSON.parse(body);
       if (!isSkill(skill) || typeof task !== 'string' || !task.trim() || task.length > 4000) throw Error();
+      if (req.url === '/task/quote') {
+        if (![`${skill}.atlas.demo`, `${skill}.quill.demo`].includes(maker)) { res.writeHead(204); return res.end(); }
+        res.writeHead(200, { 'HirePros-Price': '0' }); return res.end();
+      }
       const page = parsePageContext(rawPage);
       const fields = skill === 'email'
         ? { subject: `Following up: ${task.slice(0, 60)}`, body: `Hi,\n\nI wanted to follow up about ${task}.\n\nBest regards` }

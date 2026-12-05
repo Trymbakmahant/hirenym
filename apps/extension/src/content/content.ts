@@ -1,9 +1,11 @@
-import { isSkill, type Candidate, type ExtensionRun, type Skill } from '../../../../packages/contracts/tasks.js';
+import { classify, isSkill, type Candidate, type ExtensionRun, type Skill } from '../../../../packages/contracts/tasks.js';
 import { validateFills } from '../../../../packages/contracts/page.js';
-import { parseImageArtifact } from '../../../../packages/contracts/image.js';
+import { parseImageArtifact, type ImageBrief } from '../../../../packages/contracts/image.js';
+import { maxDocumentBytes, type DocumentInfo } from '../../../../packages/contracts/document.js';
 import { notesExcerpt, type PageSnapshot } from './page-fields.js';
 import type { ThumbnailTarget } from './tools/thumbnail.js';
 import { browserTools } from './tools.js';
+import { companionCss, companionMarkup, installCompanion } from './companion.js';
 
 const defaults: Record<Skill, string> = {
   form: 'Draft suitable entries for the fields on this page. Leave fields blank if they require information you do not have.',
@@ -41,14 +43,30 @@ const defaults: Record<Skill, string> = {
       .tool{border-top:1px solid #d8dfd2;margin-top:12px;padding-top:10px}.tool summary{cursor:pointer;font-weight:bold}
       .tool h3{font:inherit;font-weight:bold;margin:8px 0}.tool input[type=file]{width:100%;margin:8px 0}
       .tool canvas{display:block;max-width:100%;height:auto;margin:8px 0}.tool pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
+      ${companionCss}
     </style>
-    <div class="wrap" hidden>
-      <div class="hd">HirePros <button data-x aria-label="Close HirePros">×</button></div>
+    ${companionMarkup}
+    <div class="wrap" id="hp-panel" role="region" aria-label="HirePros assistant" hidden>
+      <div class="hd"><span class="brand">HIREPROS / FIELD BOT</span><button data-size aria-label="Expanded workspace" aria-pressed="false">Expand</button><button data-x aria-label="Close HirePros">×</button></div>
       <div class="bd">
+        <div class="step"><span data-step-text role="status"></span></div>
         <div class="meta" data-context></div>
+        <div data-compose>
         <select data-skill aria-label="Agent capability"><option value="auto">Detect from prompt</option><option value="form">Form filling</option><option value="email">Draft email</option><option value="research">Research this page</option><option value="notes">Page notes</option><option value="video">Draft video copy</option><option value="thumbnail">Generate thumbnail</option></select>
         <textarea data-task maxlength="4000" aria-label="Optional instructions" placeholder="Choose an action above, or type a task to detect one."></textarea>
-        <div class="row"><button data-route>Find best agent</button><button class="alt" data-scan>Scan page</button></div>
+        <fieldset data-form-doc hidden><legend>Source document (optional)</legend>
+          <input type="file" data-document aria-label="Form source document" accept=".md,.markdown,.pdf">
+          <button type="button" class="alt" data-remove-doc>Remove file</button>
+          <p class="meta">Markdown or text-based PDF, up to 2 MiB and 12,000 characters. Bidders see only the format and size. Run shares the extracted text with the selected maker.</p>
+        </fieldset>
+        <fieldset data-image-brief hidden><legend>Image brief</legend>
+          <label>Reference (optional)<input data-reference type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <label>Aspect ratio<select data-ratio><option>16:9</option><option>1:1</option><option>9:16</option></select></label>
+          <label>Requested changes<textarea data-changes maxlength="800" placeholder="e.g. crop to portrait and brighten the reference"></textarea></label>
+        </fieldset>
+        <p class="meta">All enabled makers see the brief and task settings. Only your chosen maker receives page details or attachment contents on Run.</p>
+        <div class="row"><button data-route>Request agent quotes</button><button class="alt full-only" data-scan>Scan page</button></div>
+        </div>
         <fieldset data-offers hidden><legend>Ranked agents · price per request</legend><div data-list></div></fieldset>
         <div class="meta" data-meta></div>
         <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div></section>
@@ -57,8 +75,9 @@ const defaults: Record<Skill, string> = {
           <button data-run disabled>Run task</button><button data-apply disabled>Apply to page</button>
           <button data-accept class="alt" disabled>Accept</button><button data-reject class="alt" disabled>Reject</button>
           <button data-copy class="alt" disabled>Copy</button>
+          <button data-back class="alt">Edit task</button>
         </div>
-        <details class="tool" data-tool="preview_description">
+        <details class="tool full-only" data-tool="preview_description">
           <summary>Preview description</summary>
           <p>Read and copy the agent’s description without changing the page.</p>
           <div data-description>Run a task to preview its description here.</div>
@@ -80,8 +99,46 @@ const defaults: Record<Skill, string> = {
   const q = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySelector(s) as T;
   const taskEl = q<HTMLTextAreaElement>('[data-task]'), skillEl = q<HTMLSelectElement>('[data-skill]');
   const metaEl = q('[data-meta]'), resEl = q('[data-res]'), wrapEl = q('.wrap');
+  const paintStep = installCompanion(shadow, wrapEl);
+  const launcher = q<HTMLButtonElement>('[data-bot]');
   let snapshot: PageSnapshot | undefined, route: Candidate | undefined, run: ExtensionRun | undefined;
   let reviewedTask = '';
+  let reviewedImage: ImageBrief | undefined;
+  const docBox = q<HTMLFieldSetElement>('[data-form-doc]'), picker = q<HTMLInputElement>('[data-document]');
+  let reviewedDocument: { info: DocumentInfo; file: File } | undefined;
+  async function inspectDocument(file: File) {
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    const format = ext === 'pdf' ? 'pdf' : ext === 'md' || ext === 'markdown' ? 'md' : undefined;
+    if (!format || !file.size || file.size > maxDocumentBytes) throw Error('Choose a non-empty .md or .pdf file up to 2 MiB.');
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    const info: DocumentInfo = { format, bytes: file.size, sha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') };
+    return { info, file };
+  }
+  async function encodeDocument(file: File) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const parts: string[] = [];
+    for (let i = 0; i < bytes.length; i += 16384) parts.push(String.fromCharCode(...bytes.subarray(i, i + 16384)));
+    return btoa(parts.join(''));
+  }
+  const imageInputs = q<HTMLFieldSetElement>('[data-image-brief]');
+  const imageMode = () => skillEl.value === 'thumbnail' || (skillEl.value === 'auto' && classify(taskEl.value) === 'thumbnail');
+  async function readImageBrief(): Promise<ImageBrief> {
+    const brief: ImageBrief = { ratio: q<HTMLSelectElement>('[data-ratio]').value as ImageBrief['ratio'],
+      changes: q<HTMLTextAreaElement>('[data-changes]').value.trim() };
+    const file = q<HTMLInputElement>('[data-reference]').files?.[0];
+    if (!file) return brief;
+    const bitmap = await browserTools.uploadThumbnail.prepare(file);
+    try {
+      const canvas = document.createElement('canvas'), scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const base64 = canvas.toDataURL('image/jpeg', 0.75).split(',')[1];
+      if (base64.length > 400000) throw Error('Choose a smaller reference image.');
+      brief.reference = { mimeType: 'image/jpeg', fileName: 'reference.jpg', base64 };
+      return brief;
+    } finally { bitmap.close(); }
+  }
   let busy = false, applied = false, rated = false, websiteRequest: string | undefined;
   let uploadTargets: ThumbnailTarget[] = [], uploadTarget: ThumbnailTarget | undefined;
   let thumbnailFile: File | undefined, preparingThumbnail = false, thumbnailApplied = false, thumbnailVersion = 0;
@@ -173,6 +230,10 @@ const defaults: Record<Skill, string> = {
     }
   }
   function updateActions() {
+    paintStep(run ? 'result' : busy ? (route ? 'working' : 'finding') : route ? 'choose' : 'ask');
+    wrapEl.dataset.imageResult = String(!!run?.image);
+    q('[data-back]').hidden = busy;
+    q('[data-back]').textContent = run ? 'New task' : 'Edit task';
     q('[data-actions]').hidden = !route;
     q<HTMLFieldSetElement>('[data-offers]').disabled = busy || !!run;
     for (const action of ['route', 'scan']) q<HTMLButtonElement>(`[data-${action}]`).disabled = busy;
@@ -181,8 +242,13 @@ const defaults: Record<Skill, string> = {
     q<HTMLButtonElement>('[data-copy]').disabled = busy || !run;
     for (const action of ['accept', 'reject']) q<HTMLButtonElement>(`[data-${action}]`).disabled = busy || !run || rated;
     taskEl.disabled = busy; skillEl.disabled = busy;
+    imageInputs.disabled = busy; imageInputs.hidden = !imageMode();
+    docBox.disabled = busy; docBox.hidden = skillEl.value !== 'form';
+    q<HTMLButtonElement>('[data-remove-doc]').disabled = !picker.files?.length;
   }
   function reset() {
+    delete q('[data-context]').dataset.notes;
+    reviewedDocument = undefined;
     route = undefined; run = undefined; applied = false; rated = false;
     q('[data-offers]').hidden = true; q('[data-list]').replaceChildren();
     resEl.hidden = true; q('[data-fill-heading]').hidden = true; metaEl.textContent = ''; setErr(''); updateActions(); showDescriptions();
@@ -201,10 +267,12 @@ const defaults: Record<Skill, string> = {
   }
   function toggle(show: boolean) {
     wrapEl.hidden = !show;
+    launcher.setAttribute('aria-expanded', String(show));
+    launcher.setAttribute('aria-label', show ? 'Minimize HirePros assistant' : 'Open HirePros assistant');
     if (show) {
-      if (!route && !run) scan();
-      taskEl.focus();
-    }
+      if (!busy && !route && !run) scan();
+      (busy ? q('[data-size]') : run ? q('[data-copy]') : route ? q('[data-run]') : taskEl).focus();
+    } else launcher.focus();
   }
   function finishWebsite(payload?: unknown, error?: string) {
     if (!websiteRequest) return;
@@ -212,12 +280,30 @@ const defaults: Record<Skill, string> = {
     websiteRequest = undefined;
   }
   taskEl.oninput = reset;
+  imageInputs.oninput = reset; imageInputs.onchange = reset;
+  picker.onchange = reset;
+  q('[data-remove-doc]').onclick = () => { picker.value = ''; reset(); };
   skillEl.onchange = () => {
+    if (skillEl.value !== 'form') picker.value = '';
     reset();
     taskEl.placeholder = isSkill(skillEl.value) ? `Optional instructions. Default: ${defaults[skillEl.value]}`
       : 'Choose an action above, or type a task to detect one.';
   };
   q('[data-scan]').onclick = scan;
+  launcher.onclick = () => toggle(wrapEl.hidden);
+  shadow.addEventListener('keydown', event => {
+    if (event instanceof KeyboardEvent && event.key === 'Escape' && !wrapEl.hidden) {
+      event.stopPropagation(); toggle(false);
+    }
+  });
+  q('[data-back]').onclick = () => {
+    if (busy) return;
+    if (run) {
+      finishWebsite(undefined, 'Started another task.');
+      taskEl.value = ''; picker.value = ''; q<HTMLInputElement>('[data-reference]').value = ''; q<HTMLTextAreaElement>('[data-changes]').value = '';
+    }
+    scan(); taskEl.focus();
+  };
   q('[data-x]').onclick = () => { toggle(false); finishWebsite(undefined, 'Request cancelled.'); };
   q('[data-route]').onclick = async () => {
     if (busy) return;
@@ -225,19 +311,28 @@ const defaults: Record<Skill, string> = {
     try {
       reviewedTask = taskEl.value.trim() || (isSkill(skillEl.value) ? defaults[skillEl.value] : '');
       if (!reviewedTask) throw Error('Choose an action, or type a task to detect one.');
-      const { candidates } = await post<{ candidates: Candidate[] }>('route', { task: reviewedTask, skill: skillEl.value, page: snapshot!.page });
+      reviewedImage = imageMode() ? await readImageBrief() : undefined;
+      const file = skillEl.value === 'form' && picker.files?.[0];
+      reviewedDocument = file ? await inspectDocument(file) : undefined;
+      if (reviewedDocument && !taskEl.value.trim()) reviewedTask = 'Use the attached document to fill matching fields. Copy factual values exactly and omit missing information.';
+      if (reviewedImage?.reference && !taskEl.value.trim()) reviewedTask = 'Edit the reference image using the requested changes and aspect ratio.';
+      const { candidates, invited } = await post<{ candidates: Candidate[]; invited: number }>('route', {
+        task: reviewedTask, skill: skillEl.value, page: snapshot!.page, image: reviewedImage, document: reviewedDocument?.info });
       route = candidates[0];
       if (!route) throw Error('No matching agents.');
-      const destination = (candidate: Candidate) => { metaEl.textContent = `${candidate.name} · ${candidate.skill}\nDestination: ${candidate.endpoint}`; };
+      const destination = (candidate: Candidate) => { metaEl.textContent = `${candidate.name} · ${candidate.skill}\n${candidates.length} bids from ${invited} invited makers\nDestination: ${candidate.endpoint}`; };
       destination(route);
       if (route.skill === 'notes') {
         if (location.href !== snapshot!.url) throw Error('The page changed. Find the best agent again.');
         const content = notesExcerpt(snapshot!.page);
+        q('[data-context]').dataset.notes = 'true';
         q('[data-context]').textContent = `Page notes: ${content.length} visible characters will be sent when you click Run.`;
         if (!content) throw Error('No readable page text found. Wait for the content to load, then click Find best agent again. Text inside an editor, frame, or canvas may not be readable.');
         snapshot!.page.content = content;
       }
-      if (route.skill === 'thumbnail') setErr('Thumbnail prompts go to the free Pollinations service and may be publicly cached. Only your prompt is sent; page text is not used.');
+      if (route.name === 'thumbnail.local.demo') setErr(reviewedImage?.reference
+        ? 'This maker edits references locally: crop, color, brightness, soften, sharpen or mirror.'
+        : 'Thumbnail prompts and changes go to Pollinations and may be publicly cached.');
       candidates.forEach((candidate, i) => {
         const label = document.createElement('label'), radio = document.createElement('input'), detail = document.createElement('small');
         radio.type = 'radio'; radio.name = 'agent-offer'; radio.checked = i === 0;
@@ -256,7 +351,9 @@ const defaults: Record<Skill, string> = {
     busy = true; setErr('Generating… local models and free image requests may take a minute.'); updateActions();
     try {
       const output = await post<ExtensionRun>('run', {
-        task: reviewedTask, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page
+        task: reviewedTask, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page,
+        ticket: route.ticket, image: reviewedImage, document: reviewedDocument?.info,
+        documentData: reviewedDocument && await encodeDocument(reviewedDocument.file)
       });
       output.fills = validateFills(output.fills ?? [], snapshot.page);
       output.image = parseImageArtifact(output.image);
@@ -312,11 +409,12 @@ const defaults: Record<Skill, string> = {
       window.postMessage({ type: 'hn:result', id, error: 'Finish the current request, or enter a brief of 1–4000 characters.' }, location.origin);
       return;
     }
-    websiteRequest = id; reset(); taskEl.value = task; toggle(true);
+    websiteRequest = id; picker.value = ''; reset(); taskEl.value = task; toggle(true);
     setErr('Find an agent, review the destination, then run and apply the result here.');
   });
   chrome.runtime.onMessage.addListener((message, _sender, respond) => {
     if (message.kind === 'open-panel') { toggle(true); respond({ ok: true }); }
   });
   scope.hnInstalled = true;
+  updateActions();
 })();
