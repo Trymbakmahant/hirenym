@@ -8,8 +8,39 @@ import { pageNotes } from './notes.js';
 import { generateThumbnail } from './thumbnail.js';
 import { modelStatus } from './ollama.js';
 import { hederaChallenge, hederaSettlementHeader, decodeHederaPayment, verifyHederaPayment, settleHederaPayment } from '../../sponsors/hedera.js';
+import { quoteTinybars } from './pricing.js';
 
 type Run = (task: string, page: PageContext | undefined, input: { sourceText?: string; image?: unknown }) => Promise<TaskResult>;
+
+
+
+// Settled payments are final; a retry of the same payment resumes its original job
+// instead of charging again. Keyed by the exact payment signature bytes.
+const settledJobs = new Map<string, { output: TaskResult; settlement: { payer: string; transaction: string; network: string; amount?: string } }>();
+
+// The profitable-agent loop: this maker earns customer revenue into its own testnet
+// account and pays its input supplier out of the same account, at a lower cost, so
+// revenue minus cost is verifiable onchain. The supplier payment is a real Hedera
+// transfer executed only after the customer's payment has settled.
+export async function payInputSupplier(taskSummary: string): Promise<{ txId: string; amount: string; supplier: string } | undefined> {
+  const account = process.env.HEDERA_MAKER_ACCOUNT, keyDer = process.env.HEDERA_MAKER_KEY;
+  const supplier = process.env.HEDERA_SUPPLIER_ACCOUNT, cost = process.env.HEDERA_INPUT_TINYBARS;
+  if (!account || !keyDer || !supplier || !cost || cost === '0') return undefined;
+  const { Client, TransferTransaction, Hbar, PrivateKey, AccountId } = await import('@hiero-ledger/sdk');
+  const client = Client.forTestnet();
+  try {
+    const key = PrivateKey.fromStringDer(keyDer);
+    client.setOperator(AccountId.fromString(account), key);
+    const tx = await new TransferTransaction()
+      .addHbarTransfer(AccountId.fromString(account), Hbar.fromTinybars(-Number(cost)))
+      .addHbarTransfer(AccountId.fromString(supplier), Hbar.fromTinybars(Number(cost)))
+      .setTransactionMemo(`hirepros input: ${taskSummary.slice(0, 80)}`)
+      .execute(client);
+    const receipt = await tx.getReceipt(client);
+    if (receipt.status.toString() !== 'SUCCESS') throw Error(`input payment status ${receipt.status.toString()}`);
+    return { txId: tx.transactionId.toString(), amount: cost, supplier };
+  } finally { client.close(); }
+}
 
 // Several named agents share one local model. The three notes agents compete in the
 // same skill with different care levels, so requester ratings move their scores apart.
@@ -27,6 +58,13 @@ createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
   };
+  // Mutual verification: every response carries the ENS name this agent is bound to,
+  // so a copied agent-context can never redirect traffic into an unconsenting server.
+  const ensHeader = (agentName: string) => {
+    const parent = process.env.HIREPROS_ENS_PARENT;
+    if (parent) return `${agentName}.${parent}`;
+    return process.env.HIREPROS_ENS_NAME;
+  };
   try {
     if (req.headers.host !== '127.0.0.1:4175') return reply(403, { error: 'Unexpected host.' });
     if (req.method === 'GET' && req.url === '/health') return reply(200, {
@@ -40,6 +78,8 @@ createServer(async (req, res) => {
       return reply(404, { error: 'Agent not found.' });
     }
     if (req.headers.origin || req.headers['content-type'] !== 'application/json') return reply(403, { error: 'Use the HirePros registry.' });
+    const bound = ensHeader(name);
+    if (bound) res.setHeader('HirePros-Agent-Name', bound);
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {
@@ -54,28 +94,46 @@ createServer(async (req, res) => {
     }
     const paid = agent.skill === 'notes' && (process.env.HEDERA_NOTES_TINYBARS || process.env.HEDERA_NOTES_PAY_TO || process.env.HEDERA_NOTES_URL);
     if (paid) {
-      // Every unpaid contact is an exact-price x402 challenge. A run carrying a real
-      // PAYMENT-SIGNATURE is verified, executed, then settled on Hedera testnet.
+      // Every unpaid contact is an exact-price x402 challenge, priced dynamically
+      // from the metered input size. A run carrying a real PAYMENT-SIGNATURE is
+      // verified, executed, then settled on Hedera testnet — payment on delivery.
       const signature = req.headers['payment-signature'];
-      const challengeBase = process.env.HEDERA_NOTES_URL || '';
-      const challengeEndpoint = challengeBase.includes('/agents/') ? challengeBase.replace(/\/agents\/[^/]+$/, `/agents/${name}`) : challengeBase;
-      if (quoting || !signature) {
-        const challenge = await hederaChallenge(challengeEndpoint, process.env.HEDERA_NOTES_PAY_TO || '', process.env.HEDERA_NOTES_TINYBARS || '');
-        res.setHeader('Payment-Required', challenge);
-        return reply(402, { error: 'Payment required.' });
-      }
       // Each competing notes agent must quote for its own endpoint, or the router
       // rejects the resource mismatch. Path-style deployments substitute the name.
       const configured = process.env.HEDERA_NOTES_URL || '';
       const endpoint = configured.includes('/agents/') ? configured.replace(/\/agents\/[^/]+$/, `/agents/${name}`) : configured;
       const payTo = process.env.HEDERA_NOTES_PAY_TO || '';
-      const amount = process.env.HEDERA_NOTES_TINYBARS || '';
+      const amount = quoteTinybars(input);
+      if (quoting || !signature) {
+        const challenge = await hederaChallenge(endpoint, payTo, amount);
+        res.setHeader('Payment-Required', challenge);
+        return reply(402, { error: 'Payment required.' });
+      }
+      const signatureKey = Buffer.from(String(signature)).toString('base64').slice(0, 96);
+      const prior = settledJobs.get(signatureKey);
+      if (prior) {
+        // Idempotent retry: the job was already paid for and completed; return the
+        // original result and receipt without executing or charging again.
+        res.setHeader('Payment-Response', hederaSettlementHeader(prior.settlement));
+        res.setHeader('HirePros-Idempotent-Replay', 'true');
+        return reply(200, prior.output);
+      }
       const authorization = decodeHederaPayment(signature);
       await verifyHederaPayment(authorization, endpoint, payTo, amount);
       const page = parsePageContext(input.page);
       const output = await agent.run(input.task, page, input);
       const settlement = await settleHederaPayment(authorization, endpoint, payTo, amount);
+      if (settledJobs.size > 500) settledJobs.clear();
+      settledJobs.set(signatureKey, { output, settlement });
       res.setHeader('Payment-Response', hederaSettlementHeader(settlement));
+      try {
+        const cost = await payInputSupplier(input.task);
+        if (cost) res.setHeader('HirePros-Input-Cost', JSON.stringify(cost));
+      } catch (costError) {
+        // The job is already paid for and delivered; a failed supplier payment is
+        // operator economics, never a customer-facing failure. Surface it for operators.
+        console.error('input supplier payment failed:', costError instanceof Error ? costError.message : costError);
+      }
       return reply(200, output);
     }
     if (quoting) {

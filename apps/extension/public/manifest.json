@@ -10,7 +10,8 @@
   ],
   "host_permissions": [
     "http://127.0.0.1:4173/*",
-    "https://testnet.mirrornode.hedera.com/*"
+    "https://testnet.mirrornode.hedera.com/*",
+    "https://*/*"
   ],
   "commands": {
     "open-hirenym": {

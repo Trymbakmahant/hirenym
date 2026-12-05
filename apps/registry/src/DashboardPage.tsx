@@ -25,6 +25,7 @@ import type {
 } from '../../../packages/contracts/tasks.js';
 import type { RoutePath } from './App.js';
 import { api } from './api.js';
+import { MakerMint } from './MakerMint.js';
 
 interface Props {
   onNavigate: (to: RoutePath) => void;
@@ -678,6 +679,10 @@ export function DashboardPage({ onNavigate }: Props) {
               {fleetMsg && <pre className="mono-block" style={{ marginTop: '0.85rem' }}>{fleetMsg}</pre>}
             </section>
           </div>
+
+          {!snapshot?.demo && (
+            <MakerMint onRegistered={() => void refresh()} />
+          )}
         </TabsPanel>
 
         {/* HEDERA x402 & P&L */}
@@ -732,6 +737,15 @@ export function DashboardPage({ onNavigate }: Props) {
                   <span className="pill-badge" data-solid={Boolean(snapshot?.readiness.hasCostTx)}>
                     {snapshot?.readiness.hasCostTx ? 'LOGGED' : 'MISSING'}
                   </span>
+                </div>
+                <div className="check-row">
+                  <span>HCS audit topic</span>
+                  {snapshot?.readiness.hcsTopic ? (
+                    <a className="pill-badge" data-solid href={`https://hashscan.io/testnet/topic/${snapshot.readiness.hcsTopic}`}
+                      target="_blank" rel="noreferrer">{snapshot.readiness.hcsTopic} ↗</a>
+                  ) : (
+                    <span className="pill-badge" data-solid={false}>OFF</span>
+                  )}
                 </div>
               </div>
             </section>

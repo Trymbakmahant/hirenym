@@ -9,6 +9,10 @@ export function isSkill(value: unknown): value is Skill {
 export interface Agent {
   name: string; endpoint: string; skill: Skill; demo: boolean;
   payTo?: string;
+  /** Every capability this maker offers, when its agent-context declares several. `skill` stays the primary. */
+  skills?: Skill[];
+  /** Per-skill usage pricing metadata published in agent-context (tinybars), informational for bidders. */
+  pricing?: Record<string, { baseTinybars?: string; perKilobyteTinybars?: string }>;
 }
 export interface Listing extends Agent {
   managed: boolean; enabled: boolean; completed: number; accepted: number; rejected: number;
@@ -52,6 +56,7 @@ export interface AnalyticsSnapshot extends Snapshot {
     hasRevenueTx: boolean;
     hasCostTx: boolean;
     facilitatorUrl: string;
+    hcsTopic: string | null;
   };
 }
 export interface Snapshot {
@@ -98,8 +103,12 @@ export function localSkill(skill: Skill): Skill {
   return skill === 'research' ? 'notes' : skill === 'email' || skill === 'video' ? 'form' : skill;
 }
 export const score = (a: Listing) => (a.accepted + 1) / (a.accepted + a.rejected + 2);
+/** A maker matches a requested capability when it is any of its declared skills. */
+export function offersSkill(agent: { skill: Skill; skills?: Skill[] }, skill: Skill): boolean {
+  return agent.skills ? agent.skills.includes(skill) : agent.skill === skill;
+}
 export function rankedAgents(agents: Listing[], skill: Skill): Listing[] {
-  return agents.filter(a => a.enabled && a.skill === skill)
+  return agents.filter(a => a.enabled && offersSkill(a, skill))
     .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
 }
 export function selectAgent(agents: Listing[], skill: Skill): Listing | undefined {

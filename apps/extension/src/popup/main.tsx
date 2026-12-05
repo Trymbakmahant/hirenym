@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Button } from '@ui-sdk/react/button';
 import './popup.css';
 
 type WalletStatus = {
@@ -21,12 +20,16 @@ async function walletMessage<T>(msg: Record<string, unknown>): Promise<T> {
   if (!response || response.error) throw Error(response?.error || 'Wallet request failed.');
   return response.data as T;
 }
+const short = (id?: string) => id ? id : '—';
 
+// Wallet layout inspired by zeni-wallet: a hero balance, a compact action grid,
+// then card sections — redrawn in strict plain white/black per HirePros style.
 function WalletPanel() {
   const [status, setStatus] = useState<WalletStatus>();
   const [balance, setBalance] = useState<string>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [view, setView] = useState<'main' | 'policy' | 'setup'>('main');
   const [accountId, setAccountId] = useState('');
   const [privateKey, setPrivateKey] = useState('');
   const [passcode, setPasscode] = useState('');
@@ -53,37 +56,94 @@ function WalletPanel() {
     catch (e) { setError(e instanceof Error ? e.message : 'Wallet action failed.'); }
   }
   if (!status) return null;
-  if (!status.configured) {
-    return <fieldset className="setting"><legend>Hedera testnet wallet</legend>
-      <p className="hint">Import a testnet account to pay agents. The key is encrypted with your passcode and never leaves this browser.</p>
+
+  if (!status.configured || view === 'setup') {
+    return <section className="wallet">
+      <div className="w-hero">
+        <div className="w-balance-label">HEDERA TESTNET WALLET</div>
+        <div className="w-setup-note">Import a testnet account to pay agents. The key is encrypted with your passcode and never leaves this browser.</div>
+      </div>
       <input value={accountId} onChange={e => setAccountId(e.target.value)} placeholder="Account id · 0.0.12345" autoComplete="off" />
       <input value={privateKey} onChange={e => setPrivateKey(e.target.value)} placeholder="Private key (DER hex)" type="password" autoComplete="off" />
       <input value={passcode} onChange={e => setPasscode(e.target.value)} placeholder="Choose a passcode (6+ characters)" type="password" autoComplete="new-password" />
-      <button onClick={() => void run(() => walletMessage({ op: 'setup', accountId, privateKey, passcode }), 'Wallet ready.')}>Create wallet</button>
-      {error && <p className="warn">{error}</p>}
-    </fieldset>;
+      <button className="w-primary" onClick={() => void run(async () => {
+        await walletMessage({ op: 'setup', accountId, privateKey, passcode });
+        setView('main');
+      }, 'Wallet ready.')}>Create wallet</button>
+      {status.configured && <button className="w-ghost" onClick={() => setView('main')}>Back</button>}
+      {error && <p className="w-error">{error}</p>}
+    </section>;
   }
-  return <fieldset className="setting"><legend>Hedera testnet wallet</legend>
-    <p className="hint">
-      <b>{status.accountId}</b> · {balance === undefined ? 'checking…' : `${balance} HBAR`} · {status.unlocked ? 'unlocked' : 'locked'}
-      {' · '}<a href={`https://hashscan.io/testnet/account/${status.accountId}`} target="_blank" rel="noreferrer">HashScan ↗</a>
-    </p>
-    {status.unlocked
-      ? <button onClick={() => void run(() => walletMessage({ op: 'lock' }), 'Wallet locked.')}>Lock session</button>
-      : <>
-          <input value={passcode} onChange={e => setPasscode(e.target.value)} placeholder="Passcode" type="password" autoComplete="off" />
-          <button onClick={() => void run(() => walletMessage({ op: 'unlock', passcode }), 'Session unlocked for 30 minutes.')}>Unlock session</button>
-        </>}
-    <p className="hint">Spending policy — payments at or under the per-payment cap sign silently while the session is unlocked. Larger payments always ask for the passcode. The 24h cap is a hard ceiling.</p>
-    <label className="hint">Auto-approve up to (HBAR)<input value={maxPerPayment} onChange={e => setMaxPerPayment(e.target.value)} inputMode="decimal" /></label>
-    <label className="hint">Max per 24h (HBAR)<input value={maxPerDay} onChange={e => setMaxPerDay(e.target.value)} inputMode="decimal" /></label>
-    <button onClick={() => void run(() => walletMessage({ op: 'policy', maxPerPaymentTinybars: toTinybars(maxPerPayment), maxPerDayTinybars: toTinybars(maxPerDay) }), 'Policy saved.')}>Save policy</button>
-    <button className="danger" onClick={() => void run(async () => {
-      if (confirm('Remove this wallet from the browser? The key is gone unless you backed it up.')) await walletMessage({ op: 'forget' });
-    }, 'Wallet removed.')}>Remove wallet</button>
-    {notice && <p className="hint">{notice}</p>}
-    {error && <p className="warn">{error}</p>}
-  </fieldset>;
+
+  if (view === 'policy') {
+    return <section className="wallet">
+      <div className="w-hero">
+        <div className="w-balance-label">SPENDING POLICY</div>
+        <div className="w-setup-note">Payments at or under the per-payment cap sign silently while the session is unlocked. Larger payments always ask for the passcode. The 24h cap is a hard ceiling.</div>
+      </div>
+      <label className="w-field">Auto-approve up to (HBAR)
+        <input value={maxPerPayment} onChange={e => setMaxPerPayment(e.target.value)} inputMode="decimal" />
+      </label>
+      <label className="w-field">Max per 24h (HBAR)
+        <input value={maxPerDay} onChange={e => setMaxPerDay(e.target.value)} inputMode="decimal" />
+      </label>
+      <button className="w-primary" onClick={() => void run(async () => {
+        await walletMessage({ op: 'policy', maxPerPaymentTinybars: toTinybars(maxPerPayment), maxPerDayTinybars: toTinybars(maxPerDay) });
+        setView('main');
+      }, 'Policy saved.')}>Save policy</button>
+      <button className="w-ghost" onClick={() => setView('main')}>Back</button>
+      <button className="w-danger" onClick={() => void run(async () => {
+        if (confirm('Remove this wallet from the browser? The key is gone unless you backed it up.')) {
+          await walletMessage({ op: 'forget' });
+          setView('setup');
+        }
+      }, 'Wallet removed.')}>Remove wallet</button>
+      {error && <p className="w-error">{error}</p>}
+    </section>;
+  }
+
+  return <section className="wallet">
+    <div className="w-hero">
+      <div className="w-balance-label">TESTNET BALANCE</div>
+      <div className="w-balance">{balance === undefined ? '…' : balance}<span className="w-unit"> HBAR</span></div>
+      <div className="w-account">
+        <span className="w-mono">{short(status.accountId)}</span>
+        <span className={`w-lockstate${status.unlocked ? ' on' : ''}`}>{status.unlocked ? 'UNLOCKED' : 'LOCKED'}</span>
+      </div>
+    </div>
+
+    <div className="w-actions">
+      {status.unlocked
+        ? <button className="w-action" onClick={() => void run(() => walletMessage({ op: 'lock' }), 'Locked.')}>
+            <span className="w-action-icon">■</span><span>Lock</span>
+          </button>
+        : <button className="w-action" onClick={() => {
+            const input = document.getElementById('w-pass') as HTMLInputElement | null;
+            input?.focus();
+          }}>
+            <span className="w-action-icon">▶</span><span>Unlock</span>
+          </button>}
+      <a className="w-action" href={`https://hashscan.io/testnet/account/${status.accountId}`} target="_blank" rel="noreferrer">
+        <span className="w-action-icon">↗</span><span>HashScan</span>
+      </a>
+      <a className="w-action" href="https://portal.hedera.com" target="_blank" rel="noreferrer">
+        <span className="w-action-icon">+</span><span>Faucet</span>
+      </a>
+      <button className="w-action" onClick={() => setView('policy')}>
+        <span className="w-action-icon">≡</span><span>Policy</span>
+      </button>
+    </div>
+
+    {!status.unlocked && (
+      <div className="w-unlock">
+        <input id="w-pass" value={passcode} onChange={e => setPasscode(e.target.value)} placeholder="Passcode" type="password" autoComplete="off"
+          onKeyDown={e => { if (e.key === 'Enter') void run(() => walletMessage({ op: 'unlock', passcode }), 'Session unlocked for 30 minutes.'); }} />
+        <button className="w-primary" onClick={() => void run(() => walletMessage({ op: 'unlock', passcode }), 'Session unlocked for 30 minutes.')}>Unlock session</button>
+      </div>
+    )}
+    {notice && <p className="w-note">{notice}</p>}
+    {error && <p className="w-error">{error}</p>}
+  </section>;
 }
 
 function Popup() {
@@ -108,18 +168,38 @@ function Popup() {
     setPinned(next);
     await chrome.storage.sync.set({ pinLauncher: next });
   }
-  return <main><small>FIELD TOOLS / 01</small><h1>HirePros ↗</h1><p>Best-ranked ENS agent, right on this page.</p>
-    <Button onClick={open}>Open agent panel</Button>
-    <p className="hint">{shortcut}</p>
-    <button onClick={() => void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })}>Shortcut settings</button>
+  const [origin, setOrigin] = useState('http://127.0.0.1:4173');
+  const [originSaved, setOriginSaved] = useState('');
+  useEffect(() => {
+    void chrome.storage.sync.get({ registryOrigin: 'http://127.0.0.1:4173' }).then(s => setOrigin(String(s.registryOrigin)));
+  }, []);
+  async function saveOrigin() {
+    const clean = origin.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\/[\w.-]+(?::\d+)?$/.test(clean)) { setOriginSaved('Enter a plain http(s) origin.'); return; }
+    await chrome.storage.sync.set({ registryOrigin: clean });
+    setOriginSaved('Saved. New panel sessions use this registry.');
+  }
+  return <main>
+    <div className="w-topline"><span className="w-brand">HIREPROS</span>
+      <button className="w-open" onClick={open}>Open agent panel</button>
+    </div>
     <WalletPanel />
-    <fieldset className="setting"><legend>Settings</legend>
+    <details className="w-advanced">
+      <summary>Advanced</summary>
       <label className="pin">
         <input type="checkbox" checked={!!pinned} disabled={pinned === null}
           onChange={event => void pin(event.target.checked)} />
         <span><b>Pin assistant button</b><small>Show the HirePros bot in the bottom-right corner of every page. Off: the assistant opens only with the shortcut.</small></span>
       </label>
-    </fieldset>
-    <p role="status">{message}</p></main>;
+      <label className="w-field">Registry origin
+        <input value={origin} onChange={e => setOrigin(e.target.value)} placeholder="http://127.0.0.1:4173" autoComplete="off" />
+      </label>
+      <button className="w-ghost" onClick={() => void saveOrigin()}>Save registry</button>
+      {originSaved && <p className="w-note">{originSaved}</p>}
+      <p className="w-note">{shortcut}</p>
+      <button className="w-ghost" onClick={() => void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' })}>Shortcut settings</button>
+    </details>
+    <p role="status" className="w-error">{message}</p>
+  </main>;
 }
 createRoot(document.getElementById('root')!).render(<Popup/>);

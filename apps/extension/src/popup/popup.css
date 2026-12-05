@@ -1,4 +1,47 @@
-body{margin:0;width:320px;background:linear-gradient(120deg,#f9f7ee,#e8edcc);color:#19362b;font:16px/1.4 Georgia,serif}main{padding:22px}small{font:11px monospace;letter-spacing:.12em}h1{font:42px/.95 Georgia;letter-spacing:-.08em;margin:14px 0}button{display:block;width:100%;padding:12px;border:1px solid #19362b;background:#dcff6d;font:bold 14px monospace;cursor:pointer;margin-top:8px}a{color:inherit}.hint{font:12px monospace;color:#4c6659;display:block;margin:8px 0}.warn{font:12px monospace;color:#8a2c1d;display:block;margin:8px 0}
-input[type=text],input[type=password],input:not([type]){width:100%;box-sizing:border-box;margin:6px 0;padding:10px;border:1px solid #19362b;border-radius:6px;font:13px monospace;background:#fff}
-button.danger{background:#ffd9d0}
-.setting{margin:16px 0 0;padding:10px;border:1px solid #19362b;border-radius:8px}.setting legend{font:11px monospace;letter-spacing:.12em;padding:0 4px}.pin{display:flex;gap:10px;align-items:flex-start;cursor:pointer}.pin input{margin-top:3px;width:16px;height:16px;accent-color:#19362b}.pin span{display:flex;flex-direction:column;gap:4px}.pin small{font:11px/1.4 monospace;color:#4c6659;letter-spacing:0}
+/* Strict plain white/black wallet popup — zeni-inspired layout, HirePros purity. */
+body{margin:0;width:340px;background:#ffffff;color:#000000;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+main{padding:16px}
+input{width:100%;box-sizing:border-box;margin:5px 0;padding:10px;border:1px solid #000000;border-radius:0;font:inherit;background:#ffffff;color:#000000}
+input:focus{outline:2px solid #000000;outline-offset:0}
+button{font:inherit;cursor:pointer;border-radius:0}
+a{color:#000000;text-decoration:none}
+code{border:1px solid #000000;padding:0 4px}
+
+.w-topline{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #000000;padding-bottom:10px;margin-bottom:14px}
+.w-brand{font-weight:700;letter-spacing:.14em;font-size:15px}
+.w-open{border:1px solid #000000;background:#000000;color:#ffffff;padding:7px 12px;font-weight:700}
+.w-open:hover{background:#ffffff;color:#000000}
+
+.wallet{display:flex;flex-direction:column;gap:10px}
+.w-hero{padding:6px 2px 2px}
+.w-balance-label{font-size:10px;letter-spacing:.18em;color:#000000}
+.w-balance{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.1;margin-top:4px}
+.w-unit{font-size:14px;font-weight:400}
+.w-account{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:11px}
+.w-mono{border:1px solid #000000;padding:2px 6px}
+.w-lockstate{padding:2px 6px;border:1px solid #000000;color:#000000;background:#ffffff;font-size:10px;letter-spacing:.1em}
+.w-lockstate.on{background:#000000;color:#ffffff}
+.w-setup-note{font-size:11px;color:#000000;margin-top:6px;line-height:1.5}
+
+.w-actions{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:4px}
+.w-action{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border:1px solid #000000;background:#ffffff;color:#000000;font-size:10px;font-weight:700}
+.w-action:hover{background:#000000;color:#ffffff}
+.w-action-icon{font-size:14px;line-height:1}
+
+.w-primary{border:1px solid #000000;background:#000000;color:#ffffff;padding:11px;font-weight:700;width:100%}
+.w-primary:hover{background:#ffffff;color:#000000}
+.w-ghost{border:1px solid #000000;background:#ffffff;color:#000000;padding:9px;width:100%;margin-top:4px}
+.w-ghost:hover{background:#000000;color:#ffffff}
+.w-danger{border:1px solid #000000;background:#ffffff;color:#000000;padding:9px;width:100%;margin-top:8px;font-weight:700}
+.w-danger:hover{background:#000000;color:#ffffff}
+.w-unlock{display:flex;flex-direction:column;gap:6px}
+.w-field{display:block;font-size:10px;letter-spacing:.12em;margin-top:8px}
+.w-note{font-size:11px;margin:6px 0;border-left:2px solid #000000;padding-left:8px}
+.w-error{font-size:11px;margin:6px 0;font-weight:700;border:1px solid #000000;padding:8px;background:#ffffff}
+
+.w-advanced{margin-top:14px;border-top:1px solid #000000;padding-top:8px}
+.w-advanced summary{cursor:pointer;font-size:11px;letter-spacing:.14em;font-weight:700}
+.pin{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin-top:10px}
+.pin input{margin-top:2px;width:14px;height:14px;accent-color:#000000}
+.pin span{display:flex;flex-direction:column;gap:3px;font-size:11px}
+.pin small{font-size:10px;color:#000000}

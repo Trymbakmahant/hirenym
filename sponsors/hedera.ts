@@ -132,3 +132,75 @@ export function hederaSettlementHeader(settlement: HederaSettlement) {
   return encodePaymentResponseHeader({ success: true, transaction: settlement.transaction, network: settlement.network as `${string}:${string}`,
     payer: settlement.payer, ...(settlement.amount ? { amount: settlement.amount } : {}) });
 }
+
+// --- HCS audit trail ----------------------------------------------------------
+// Every settled revenue and input-cost transaction is published as a compact JSON
+// audit record to a Hedera Consensus Service topic, so the agent's profit trail is
+// anchored onchain in order, not just in local SQLite. Operator-opt-in: without
+// HEDERA_AUDIT_ACCOUNT/HEDERA_AUDIT_KEY the audit trail is simply off.
+
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+
+const auditTopicCachePath = '.data/hcs-topic.json';
+let auditTopicId: string | undefined;
+let auditClient: import('@hiero-ledger/sdk').Client | undefined;
+
+async function auditSetup(): Promise<string | undefined> {
+  if (auditTopicId) return auditTopicId;
+  const account = process.env.HEDERA_AUDIT_ACCOUNT, keyDer = process.env.HEDERA_AUDIT_KEY;
+  if (!account || !keyDer || !/^0\.0\.[1-9]\d{0,18}$/.test(account)) return undefined;
+  const { Client, PrivateKey, AccountId, TopicCreateTransaction, TopicMessageSubmitTransaction } = await import('@hiero-ledger/sdk');
+  if (!auditClient) {
+    auditClient = Client.forTestnet();
+    auditClient.setOperator(AccountId.fromString(account), PrivateKey.fromStringDer(keyDer));
+  }
+  if (process.env.HEDERA_HCS_TOPIC && /^0\.0\.[1-9]\d{0,18}$/.test(process.env.HEDERA_HCS_TOPIC)) {
+    auditTopicId = process.env.HEDERA_HCS_TOPIC;
+    return auditTopicId;
+  }
+  try {
+    const cached = JSON.parse(readFileSync(auditTopicCachePath, 'utf8'));
+    if (cached?.topic && typeof cached.topic === 'string' && cached.account === account) {
+      auditTopicId = cached.topic;
+      return auditTopicId;
+    }
+  } catch { /* first run: create below */ }
+  const tx = await new TopicCreateTransaction().setTopicMemo('hirepros audit trail').execute(auditClient);
+  const receipt = await tx.getReceipt(auditClient);
+  const topic = receipt.topicId?.toString();
+  if (!topic) throw Error('HCS topic creation failed.');
+  auditTopicId = topic;
+  mkdirSync('.data', { recursive: true });
+  writeFileSync(auditTopicCachePath, JSON.stringify({ topic, account }, null, 2) + '\n', { mode: 0o600 });
+  console.log(`HCS audit topic created: ${topic} — https://hashscan.io/testnet/topic/${topic}`);
+  return topic;
+}
+
+export interface AuditRecord {
+  jobId: string; direction: 'revenue' | 'cost'; amountTinybars: string; counterparty: string; txId: string;
+}
+
+// Best-effort publish: audit failure never breaks a paid job. Errors surface in the operator log.
+export async function hederaAudit(record: AuditRecord): Promise<void> {
+  try {
+    const topic = await auditSetup();
+    if (!topic || !auditClient) return;
+    const { TopicMessageSubmitTransaction } = await import('@hiero-ledger/sdk');
+    const message = JSON.stringify({ v: 1, at: Date.now(), ...record });
+    const tx = await new TopicMessageSubmitTransaction().setTopicId(topic).setMessage(message).execute(auditClient);
+    await tx.getReceipt(auditClient);
+  } catch (error) {
+    console.error('HCS audit publish failed:', error instanceof Error ? error.message : error);
+  }
+}
+
+// The topic id for dashboard display, without triggering creation.
+export function hederaAuditTopicConfigured(): string | undefined {
+  if (auditTopicId) return auditTopicId;
+  if (process.env.HEDERA_HCS_TOPIC && /^0\.0\.[1-9]\d{0,18}$/.test(process.env.HEDERA_HCS_TOPIC)) return process.env.HEDERA_HCS_TOPIC;
+  try {
+    const cached = JSON.parse(readFileSync(auditTopicCachePath, 'utf8'));
+    if (cached?.topic && typeof cached.topic === 'string') return cached.topic;
+  } catch { /* not yet created */ }
+  return undefined;
+}

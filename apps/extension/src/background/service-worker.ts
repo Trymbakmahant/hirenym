@@ -28,7 +28,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   // Only these fixed operations are exposed; page callers cannot choose a fetch URL.
   if (msg.kind === 'agent-api' && sender.tab && ['route', 'run', 'rate'].includes(msg.path)) {
     void (async () => {
-      const res = await fetch(`http://127.0.0.1:4173/api/ext/${msg.path}`, {
+      // The registry origin is operator-configurable for the hosted judge deployment;
+      // it must stay an http(s) origin the manifest is allowed to reach.
+      const { registryOrigin } = await chrome.storage.sync.get({ registryOrigin: 'http://127.0.0.1:4173' });
+      const origin = typeof registryOrigin === 'string' && /^https?:\/\/[\w.-]+(?::\d+)?$/.test(registryOrigin)
+        ? registryOrigin : 'http://127.0.0.1:4173';
+      const res = await fetch(`${origin}/api/ext/${msg.path}`, {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(msg.body), signal: AbortSignal.timeout(200000)
       });

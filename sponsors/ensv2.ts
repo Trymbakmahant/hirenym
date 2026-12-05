@@ -180,14 +180,20 @@ export async function discoverAgents(input: unknown): Promise<Fleet> {
 }
 
 // HirePros-specific metadata inside ENSIP-26 agent-context, not an ENS rating standard.
+// hirepros agent-context supports either the legacy single "skill" or a "skills"
+// array for makers offering several capabilities behind one endpoint. Optional
+// per-skill "pricing" metadata documents usage cost in tinybars for bidders.
 export function taskAgent(card: AgentCard): Agent {
   let config;
   try {
     const context = JSON.parse(card.context);
     config = context?.hirepros ?? context?.hirenym;
   } catch { /* handled below */ }
-  if (!isSkill(config?.skill) || typeof config.taskPath !== 'string' || !config.taskPath.startsWith('/')) {
-    throw Error('Publish hirepros.skill and hirepros.taskPath in agent-context.');
+  const declared: unknown[] = Array.isArray(config?.skills) ? config.skills : config?.skill !== undefined ? [config.skill] : [];
+  const skills = declared.filter((s): s is NonNullable<typeof s> => true).filter(isSkill);
+  if (!skills.length || skills.length !== declared.length || new Set(skills).size !== skills.length
+    || typeof config?.taskPath !== 'string' || !config.taskPath.startsWith('/')) {
+    throw Error('Publish hirepros.skill or hirepros.skills plus hirepros.taskPath in agent-context.');
   }
   const web = new URL(card.endpoint);
   const endpoint = new URL(config.taskPath, web);
@@ -195,5 +201,24 @@ export function taskAgent(card: AgentCard): Agent {
   const payTo = config.hederaTestnetPayTo;
   if (payTo !== undefined && (typeof payTo !== 'string' || !/^0\.0\.[1-9]\d{0,18}$/.test(payTo)))
     throw Error('Invalid Hedera testnet recipient in agent-context.');
-  return { name: card.name, skill: config.skill, endpoint: webDestination(endpoint.href), demo: false, ...(payTo ? { payTo } : {}) };
+  const tinybarAmount = (v: unknown) => v === undefined || (typeof v === 'string' && /^\d{1,19}$/.test(v));
+  const pricing: Agent['pricing'] = {};
+  if (config.pricing !== undefined) {
+    if (typeof config.pricing !== 'object' || config.pricing === null) throw Error('Invalid pricing metadata in agent-context.');
+    for (const [skill, entry] of Object.entries(config.pricing as Record<string, Record<string, unknown>>)) {
+      if (!isSkill(skill) || !skills.includes(skill) || typeof entry !== 'object' || entry === null
+        || !tinybarAmount(entry.baseTinybars) || !tinybarAmount(entry.perKilobyteTinybars)
+        || Object.keys(entry).some(k => !['baseTinybars', 'perKilobyteTinybars'].includes(k))) {
+        throw Error('Pricing metadata must use declared skills and tinybar string amounts.');
+      }
+      pricing[skill] = {
+        ...(entry.baseTinybars !== undefined ? { baseTinybars: entry.baseTinybars as string } : {}),
+        ...(entry.perKilobyteTinybars !== undefined ? { perKilobyteTinybars: entry.perKilobyteTinybars as string } : {}),
+      };
+    }
+  }
+  return { name: card.name, skill: skills[0], endpoint: webDestination(endpoint.href), demo: false,
+    ...(payTo ? { payTo } : {}),
+    ...(skills.length > 1 ? { skills } : {}),
+    ...(Object.keys(pricing).length ? { pricing } : {}) };
 }

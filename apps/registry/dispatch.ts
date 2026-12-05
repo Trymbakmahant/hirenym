@@ -38,6 +38,13 @@ export async function requestQuote(agent: Agent, brief: string): Promise<Quote |
       const req = (agent.demo ? loopbackRequest : request)({ ...target, path: `${url.pathname.replace(/\/$/, '')}/quote`,
         method: 'POST', agent: false, signal: AbortSignal.timeout(4000),
         headers: { Host: url.host, 'Content-Type': 'application/json' } }, res => {
+        // Mutual verification: a live maker must declare the exact ENS name it serves,
+        // so records copied onto another name cannot redirect traffic or reputation.
+        // Demo agents are operator-run templates and skip the handshake.
+        if (!agent.demo) {
+          const declared = res.headers['hirepros-agent-name'];
+          if (declared !== agent.name) { res.destroy(); resolve(undefined); return; }
+        }
         // A free bid must be explicit. A generic HTTP 200 is not a price. A paid x402
         // bid carries the validated payment requirements for the buyer's wallet.
         if (res.statusCode === 402) {
@@ -84,6 +91,17 @@ export async function probeAgent(agent: Agent): Promise<HealthCheck> {
 // registry never sees keys: it forwards the signature verbatim and reads the receipt.
 export type PaymentPayload = Record<string, unknown>;
 export type Settlement = { payer: string; transaction: string; network: string; amount?: string };
+export type InputCost = { txId: string; amount: string; supplier: string };
+
+function inputCostFromHeader(header: unknown): InputCost | undefined {
+  if (typeof header !== 'string' || !header || header.length > 2000) return;
+  try {
+    const c = JSON.parse(header);
+    if (typeof c?.txId !== 'string' || c.txId.length > 200 || typeof c?.amount !== 'string'
+      || !/^\d{1,19}$/.test(c.amount) || typeof c?.supplier !== 'string') return;
+    return { txId: c.txId, amount: c.amount, supplier: String(c.supplier) };
+  } catch { return; }
+}
 
 function settlementFromHeader(header: unknown): Settlement | undefined {
   if (typeof header !== 'string' || !header || header.length > 16384) return;
@@ -96,12 +114,16 @@ function settlementFromHeader(header: unknown): Settlement | undefined {
 }
 
 export async function dispatch(agent: Agent, task: string, page?: PageContext, image?: ImageBrief, sourceText?: string,
-  payment?: PaymentPayload): Promise<TaskResult & { payment?: Settlement }> {
-  const payload = JSON.stringify({ task, skill: agent.skill, page, image, sourceText });
+  payment?: PaymentPayload, documentMeta?: { format: string; bytes: number },
+  runSkill?: string): Promise<TaskResult & { payment?: Settlement; inputCost?: InputCost }> {
+  // The run skill is the buyer-requested capability (one of the maker's declared
+  // skills), and document metadata is forwarded so usage pricing recomputes exactly.
+  const payload = JSON.stringify({ task, skill: runSkill ?? agent.skill, page, image, sourceText, document: documentMeta });
   const maxBytes = agent.skill === 'thumbnail' ? 3_000_000 : 32768;
   const paymentHeader = payment ? encodePaymentSignatureHeader(payment as never) : undefined;
   let raw: string;
   let settlement: Settlement | undefined;
+  let inputCost: InputCost | undefined;
   if (agent.demo) {
     // Explicitly allow only the developer-controlled local services.
     const local = localAgentEndpoint(agent);
@@ -110,6 +132,7 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
       headers: { 'Content-Type': 'application/json', ...(paymentHeader ? { 'Payment-Signature': paymentHeader } : {}) },
       redirect: 'error', signal: AbortSignal.timeout(local ? 180000 : 8000) });
     settlement = settlementFromHeader(res.headers.get('payment-response'));
+    inputCost = inputCostFromHeader(res.headers.get('hirepros-input-cost'));
     if (!res.ok) {
       const error = await res.json().catch(() => ({})) as { error?: unknown };
       throw Error(typeof error.error === 'string' && error.error.length < 180 ? error.error : 'Start the local maker service and try again.');
@@ -134,6 +157,7 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
           ...(paymentHeader ? { 'Payment-Signature': paymentHeader } : {}) }
       }, res => {
         const paid = settlementFromHeader(res.headers['payment-response']);
+        inputCost = inputCostFromHeader(res.headers['hirepros-input-cost']);
         if (res.statusCode !== 200) { res.destroy(); reject(Error(res.statusCode === 402 ? 'Maker rejected the payment. Nothing was settled.' : 'Maker declined the task.')); return; }
         const chunks: Buffer[] = [];
         let size = 0;
@@ -166,5 +190,6 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
   return { result, fields: Object.keys(fields).length ? fields : undefined,
     image: agent.skill === 'thumbnail' ? parseImageArtifact(parsed.image) : undefined,
     fills: page ? (parsed.fills === undefined ? legacyFills(result, fields, page) : validateFills(parsed.fills, page)) : undefined,
-    ...(settlement ? { payment: settlement } : {}) };
+    ...(settlement ? { payment: settlement } : {}),
+    ...(inputCost ? { inputCost } : {}) };
 }

@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { classify, isSkill, localSkill, rankedAgents, score, selectAgent, type Candidate, type HealthCheck } from '../../packages/contracts/tasks.js';
+import { classify, isSkill, localSkill, offersSkill, rankedAgents, score, selectAgent, type Candidate, type HealthCheck } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
 import { imageBrief } from '../../packages/contracts/image.js';
 import { documentInfo, maxDocumentBytes } from '../../packages/contracts/document.js';
@@ -12,7 +12,7 @@ import { extractDocument } from './document.js';
 import { discoverAgents, resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
 import { dispatch, probeAgent, requestQuote } from './dispatch.js';
-import { hederaPriceDisplay, hederaRequirementValid } from '../../sponsors/hedera.js';
+import { hederaPriceDisplay, hederaRequirementValid, hederaAudit, hederaAuditTopicConfigured } from '../../sponsors/hedera.js';
 
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
@@ -71,6 +71,18 @@ createServer(async (req, res) => {
       return res.end();
     }
     if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: directory.list(owner) });
+    if (path === '/api/parent-config' && req.method === 'GET') {
+      // The operator's ENSv2 parent configuration, written by scripts/ens-setup.ts.
+      // The mint UI needs the parent name and its UserRegistry address; nothing secret here.
+      try {
+        const config = JSON.parse(readFileSync('.data/ens-parent.json', 'utf8'));
+        if (typeof config?.name !== 'string' || typeof config?.registry !== 'string') throw Error('bad config');
+        return reply(200, { name: config.name, registry: config.registry, resolverImpl: '0x115eb53f0c60696633855f90b138178fb40b2b2c',
+          verifiableFactory: '0xda70306c98e97ece36f997a21368e53298572991', registryDeployBlock: config.registryDeployBlock ?? null });
+      } catch {
+        return reply(200, { name: null });
+      }
+    }
     if (path === '/api/analytics' && req.method === 'GET') {
       const agents = directory.list(owner);
       const ledger = directory.listLedger();
@@ -86,6 +98,7 @@ createServer(async (req, res) => {
           hasRevenueTx: ledger.some(e => e.direction === 'revenue' && Boolean(e.txId)),
           hasCostTx: ledger.some(e => e.direction === 'cost' && Boolean(e.txId)),
           facilitatorUrl: 'https://x402.org/facilitator',
+          hcsTopic: hederaAuditTopicConfigured() ?? null,
         },
       });
     }
@@ -206,7 +219,7 @@ createServer(async (req, res) => {
       if (!chosen) return reply(409, { error: 'Selected agent is no longer available. Preview again.' });
       const current = chosen.demo ? chosen : await live(chosen.name);
       directory.save(current);
-      if (current.skill !== skill) return reply(409, { error: 'Maker capability changed. Preview again.' });
+      if (!offersSkill(current, skill)) return reply(409, { error: 'Maker capability changed. Preview again.' });
       if (body.name !== current.name || body.endpoint !== current.endpoint) {
         return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
       }
@@ -227,11 +240,20 @@ createServer(async (req, res) => {
       }
       const sourceText = doc ? await extractDocument(doc, body.documentData) : undefined;
       const started = Date.now();
-      const output = await dispatch(current, body.task, page, image, sourceText, payment);
+      const output = await dispatch(current, body.task, page, image, sourceText, payment,
+        doc ? { format: doc.format, bytes: doc.bytes } : undefined, skill);
       const id = directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
       if (output.payment) {
         directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: output.payment.amount ?? '0',
           counterparty: output.payment.payer || 'unknown payer', purpose: `Paid ${skill} run via extension`, txId: output.payment.transaction });
+        void hederaAudit({ jobId: id, direction: 'revenue', amountTinybars: output.payment.amount ?? '0',
+          counterparty: output.payment.payer || 'unknown', txId: output.payment.transaction });
+      }
+      if (output.inputCost) {
+        directory.addLedgerEntry({ direction: 'cost', agentName: current.name, amountTinybars: output.inputCost.amount,
+          counterparty: output.inputCost.supplier, purpose: `Input supplier payment for ${skill} run`, txId: output.inputCost.txId });
+        void hederaAudit({ jobId: id, direction: 'cost', amountTinybars: output.inputCost.amount,
+          counterparty: output.inputCost.supplier, txId: output.inputCost.txId });
       }
       return reply(200, { ...output, id, name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
@@ -244,7 +266,7 @@ createServer(async (req, res) => {
     if (!best) return reply(404, { error: `No enabled ${skill} agent. Register or enable a matching maker.` });
     const current = best.demo ? best : await live(best.name);
     directory.save(current);
-    if (current.skill !== skill) return reply(409, { error: 'Maker capability changed. Preview again.' });
+    if (!offersSkill(current, skill)) return reply(409, { error: 'Maker capability changed. Preview again.' });
     if (path === '/api/route') return reply(200, { ...current, accepted: best.accepted, rejected: best.rejected });
     if (body.name !== current.name || body.endpoint !== current.endpoint) {
       return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
