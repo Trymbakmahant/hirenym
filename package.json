@@ -11,6 +11,7 @@
     "demo": "node dist/apps/registry/server.js --demo",
     "check": "tsc --noEmit",
     "registry": "node --env-file-if-exists=.env dist/apps/registry/server.js",
+    "ens:inspect": "node --env-file-if-exists=.env dist/scripts/inspect-agent.js",
     "maker": "node dist/services/example-maker/server.js",
     "agents": "node --env-file-if-exists=.env dist/services/local-agents/server.js",
     "agents:up": "npm run build && node --env-file-if-exists=.env dist/scripts/local-agents.js up",

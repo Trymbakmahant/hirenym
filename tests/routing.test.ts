@@ -2,17 +2,10 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { Directory } from '../apps/registry/directory.js';
-import { publicIP, x402Quote } from '../apps/registry/dispatch.js';
+import { publicIP } from '../apps/registry/dispatch.js';
 import { classify, localSkill, selectAgent } from '../packages/contracts/tasks.js';
 import { taskAgent } from '../sponsors/ensv2.js';
 import { legacyFills, parsePageContext, validateFills, type PageContext } from '../packages/contracts/page.js';
-
-test('price previews preserve exact atomic amounts and distinguish absent quotes from free', () => {
-  const encode = (amount: unknown) => Buffer.from(JSON.stringify({ x402Version: 2,
-    accepts: [{ scheme: 'exact', asset: '0.0.1234', network: 'hedera:testnet', amount }] })).toString('base64');
-  assert.match(x402Quote(encode('900719925474099312345')), /900719925474099312345 atomic units of 0.0.1234 on hedera:testnet/);
-  for (const input of [undefined, 'invalid', encode('-2'), encode(1)]) assert.equal(x402Quote(input), 'Quote unavailable');
-});
 
 test('only completed requester votes affect ranking; personal pause does not change another workspace', () => {
   const db = new DatabaseSync(':memory:');

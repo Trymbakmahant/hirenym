@@ -9,8 +9,10 @@ content, charge a wallet or record a completed run at this endpoint.
 
 Return HTTP 204 to decline, 200 with `HirePros-Price: 0` for a free bid, or
 402 with a base64 x402 v2 `PAYMENT-REQUIRED` header for a paid bid. The panel
-compares eligible bids by rating and displays the first supported exact price
-in atomic units with asset and network. Missing prices and failed requests
+compares eligible bids by rating and displays exact testnet HBAR with the
+ENS-published recipient. The first paid adapter requires an exact resource URL,
+HBAR amount in tinybars, and the testnet `cryptoTransfer` default with fee payer.
+Other networks and HTS assets are not enabled in this first cut. Missing prices and failed requests
 are not offers. Makers without `/quote` must implement it to participate.
 Page excerpts, field descriptors and reference bytes are not broadcast.
 Run sends them only to the selected maker after verifying its current listing

@@ -352,7 +352,7 @@ const defaults: Record<Skill, string> = {
     try {
       const output = await post<ExtensionRun>('run', {
         task: reviewedTask, skill: skillEl.value, name: route.name, endpoint: route.endpoint, page: snapshot.page,
-        ticket: route.ticket, image: reviewedImage, document: reviewedDocument?.info,
+        ticket: route.ticket, quote: route.quote, image: reviewedImage, document: reviewedDocument?.info,
         documentData: reviewedDocument && await encodeDocument(reviewedDocument.file)
       });
       output.fills = validateFills(output.fills ?? [], snapshot.page);

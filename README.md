@@ -11,7 +11,7 @@ from completed jobs, not a self-reported ENS rank. No wallet or payment step.
 | Sponsor | Implementation | What to inspect |
 | --- | --- | --- |
 | ENS | [`sponsors/ensv2.ts`](sponsors/ensv2.ts) | `resolveAgent`: normalize the name, check Sepolia, read both agent records through the configured v2 Universal Resolver, validate the destination. |
-| Hedera | Not integrated yet; [checkout design](docs/payments.md) | When implemented, all Hedera/x402 integration functions belong in `sponsors/hedera.ts`. No live payment claim. |
+| Hedera | [`sponsors/hedera.ts`](sponsors/hedera.ts); [prize runbook](docs/prize-demo.md) | Exact HBAR testnet challenge via the Hedera x402 SDK, facilitator discovery, and ENS-bound quote validation. No wallet signing or settlement yet. |
 
 Convention: one TypeScript integration file per sponsor. UI, HTTP routes,
 storage and tests can call that file; keep sponsor SDK calls and chain-specific
@@ -87,11 +87,11 @@ See [the tool boundaries and limitations](docs/page-agents.md#browser-tools).
    subname, set `agent-endpoint[web]` to the **human-facing agent page**, and
    `agent-context` to JSON such as `{"hirepros":{"skill":"email","taskPath":"/task"}}`.
    The `hirepros` object is our app schema, not a new ENS standard. Supported
-   skills: `email`, `video`, `research`. Confirm the record updates in your
+   skills: `email`, `video`, `research`, `form`, `notes`, `thumbnail`. Confirm the record updates in your
    wallet. See [ENSIP-26](https://docs.ens.domains/ensip/26/).
-3. **Registry operator:** Copy `.env.example` to `.env`, supply your Sepolia RPC
-   and the Sepolia **v2** Universal Resolver address from the
-   [official deployment docs](https://docs.ens.domains/ensv2/), then restart
+3. **Registry operator:** Copy `.env.example` to `.env`, supply your Sepolia RPC.
+   By default viem uses the canonical Sepolia Universal Resolver. After building,
+   run `npm run ens:inspect -- <your-agent-name.eth>` to check its actual records. Restart
    in live mode with `npm run registry` instead of `npm run demo`. No signing key belongs here.
 4. **Anyone:** Submit only the ENS name. The API normalizes it, checks the RPC
    network, resolves the records and stores the name once. Listing is permissionless;

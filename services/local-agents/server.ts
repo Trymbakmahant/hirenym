@@ -5,6 +5,7 @@ import { fillForm } from './form.js';
 import { pageNotes } from './notes.js';
 import { generateThumbnail } from './thumbnail.js';
 import { modelStatus } from './ollama.js';
+import { hederaChallenge } from '../../sponsors/hedera.js';
 
 const handlers = { form: fillForm, notes: pageNotes, thumbnail: generateThumbnail };
 createServer(async (req, res) => {
@@ -35,6 +36,11 @@ createServer(async (req, res) => {
     if (quoting && input.skill !== skill) { res.writeHead(204); return res.end(); }
     if (typeof input.task !== 'string' || !input.task.trim() || input.task.length > 4000 || input.skill !== skill) {
       return reply(400, { error: 'Supply a task and matching agent skill.' });
+    }
+    if (skill === 'notes' && (process.env.HEDERA_NOTES_TINYBARS || process.env.HEDERA_NOTES_PAY_TO || process.env.HEDERA_NOTES_URL)) {
+      const challenge = await hederaChallenge(process.env.HEDERA_NOTES_URL || '', process.env.HEDERA_NOTES_PAY_TO || '', process.env.HEDERA_NOTES_TINYBARS || '');
+      res.setHeader('Payment-Required', challenge);
+      return reply(402, { error: 'Testnet quote only. Settlement is not enabled; no work was executed.' });
     }
     if (quoting) {
       if (skill === 'thumbnail' && input.task.length + (input.image?.changes?.length || 0) > 1500) {

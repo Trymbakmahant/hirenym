@@ -109,8 +109,8 @@ createServer(async (req, res) => {
         document: doc && { format: doc.format, bytes: doc.bytes },
         image: image && { ratio: image.ratio, changes: image.changes, hasReference: !!image.reference } });
       const fingerprint = createHash('sha256').update(brief).update(image?.reference?.base64 || '').update(doc?.sha256 || '').digest('hex');
-      const sign = (name: string, endpoint: string, expiry: number) => createHmac('sha256', bidKey)
-        .update(JSON.stringify([owner, fingerprint, name, endpoint, expiry])).digest('hex');
+      const sign = (name: string, endpoint: string, expiry: number, quote: string, payTo?: string) => createHmac('sha256', bidKey)
+        .update(JSON.stringify([owner, fingerprint, name, endpoint, expiry, quote, payTo])).digest('hex');
       const matches = rankedAgents(list, skill);
       if (path === '/api/ext/route') {
         const enabled = list.filter(agent => agent.enabled);
@@ -122,7 +122,7 @@ createServer(async (req, res) => {
             if (!quote || maker.skill !== skill) return;
             const expiry = Date.now() + 300000;
             candidates.push({ name: maker.name, endpoint: maker.endpoint, skill: maker.skill, accepted: listing.accepted,
-              rejected: listing.rejected, score: score(listing), quote, ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry)}` });
+              rejected: listing.rejected, score: score(listing), quote, ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry, quote, maker.payTo)}` });
           }));
         }
         candidates.sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -138,8 +138,9 @@ createServer(async (req, res) => {
         return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
       }
       const expiry = Number(typeof body.ticket === 'string' && body.ticket.split('.')[0]);
-      if (expiry <= Date.now() || body.ticket !== `${expiry}.${sign(current.name, current.endpoint, expiry)}`)
+      if (typeof body.quote !== 'string' || expiry <= Date.now() || body.ticket !== `${expiry}.${sign(current.name, current.endpoint, expiry, body.quote, current.payTo)}`)
         return reply(409, { error: 'Bid expired or brief changed. Request fresh quotes.' });
+      if (body.quote !== 'Free / request') return reply(402, { error: 'Paid quote only. Checkout is not enabled. No task or payment was sent.' });
       const sourceText = doc ? await extractDocument(doc, body.documentData) : undefined;
       const output = await dispatch(current, body.task, page, image, sourceText);
       return reply(200, { ...output, id: directory.record(owner, current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });

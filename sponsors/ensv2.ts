@@ -21,10 +21,10 @@ export function webDestination(value: string): string {
 
 export async function resolveAgent(input: unknown): Promise<AgentCard> {
   const name = agentName(input);
-  const { SEPOLIA_RPC_URL: rpc, ENSV2_UNIVERSAL_RESOLVER: resolver } = process.env;
-  if (!rpc || !resolver || !isAddress(resolver) || resolver === zeroAddress) {
-    throw Error('Registry operator: configure the Sepolia RPC and ENSv2 Universal Resolver.');
-  }
+  const { SEPOLIA_RPC_URL: rpc } = process.env;
+  const resolver = process.env.ENSV2_UNIVERSAL_RESOLVER || undefined;
+  if (!rpc) throw Error('Registry operator: configure SEPOLIA_RPC_URL.');
+  if (resolver !== undefined && (!isAddress(resolver) || resolver === zeroAddress)) throw Error('Invalid Universal Resolver override.');
   const client = createPublicClient({ chain: sepolia, transport: http(rpc) });
   if (await client.getChainId() !== sepolia.id) throw Error('RPC is not on Sepolia.');
   const read = (key: string) => client.getEnsText({ name, key, universalResolverAddress: resolver });
@@ -46,5 +46,8 @@ export function taskAgent(card: AgentCard): Agent {
   const web = new URL(card.endpoint);
   const endpoint = new URL(config.taskPath, web);
   if (endpoint.origin !== web.origin || endpoint.hash || endpoint.search) throw Error('Invalid same-origin task path.');
-  return { name: card.name, skill: config.skill, endpoint: webDestination(endpoint.href), demo: false };
+  const payTo = config.hederaTestnetPayTo;
+  if (payTo !== undefined && (typeof payTo !== 'string' || !/^0\.0\.[1-9]\d{0,18}$/.test(payTo)))
+    throw Error('Invalid Hedera testnet recipient in agent-context.');
+  return { name: card.name, skill: config.skill, endpoint: webDestination(endpoint.href), demo: false, ...(payTo ? { payTo } : {}) };
 }

@@ -5,6 +5,7 @@ import ipaddr from 'ipaddr.js';
 import type { Agent, TaskResult } from '../../packages/contracts/tasks.js';
 import { legacyFills, validateFills, type PageContext } from '../../packages/contracts/page.js';
 import { parseImageArtifact, type ImageBrief } from '../../packages/contracts/image.js';
+import { hederaQuote } from '../../sponsors/hedera.js';
 
 export function publicIP(address: string) {
   return ipaddr.process(address).range() === 'unicast';
@@ -16,21 +17,6 @@ async function destination(endpoint: string) {
   const answers = await lookup(host, { all: true });
   if (!answers.length || answers.some(a => !publicIP(a.address))) throw Error('Maker destination is not public.');
   return { hostname: answers[0].address, family: answers[0].family, servername: host, path: url.pathname };
-}
-const unknownQuote = 'Quote unavailable';
-export function x402Quote(header: unknown): string {
-  if (typeof header !== 'string' || header.length > 16384) return unknownQuote;
-  try {
-    const requirements = JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
-    if (requirements?.x402Version !== 2 || !Array.isArray(requirements.accepts)) return unknownQuote;
-    for (const option of requirements.accepts) {
-      if (option?.scheme !== 'exact' || typeof option.amount !== 'string' || !/^\d{1,78}$/.test(option.amount)
-        || typeof option.asset !== 'string' || !/^[\w.:-]{1,128}$/.test(option.asset)
-        || typeof option.network !== 'string' || !/^[\w-]+:[\w.-]{1,64}$/.test(option.network)) continue;
-      return `${option.amount} atomic units of ${option.asset} on ${option.network} / request (x402)`;
-    }
-  } catch { /* A missing or malformed price is never a free offer. */ }
-  return unknownQuote;
 }
 function allowedDemo(agent: Agent) {
   return agent.endpoint === 'http://127.0.0.1:4174/task' ||
@@ -46,10 +32,10 @@ export async function requestQuote(agent: Agent, brief: string): Promise<string 
         method: 'POST', agent: false, signal: AbortSignal.timeout(4000),
         headers: { Host: url.host, 'Content-Type': 'application/json' } }, res => {
         // A free bid must be explicit. A generic HTTP 200 is not a price.
-        const price = res.statusCode === 402 ? x402Quote(res.headers['payment-required'])
+        const price = res.statusCode === 402 ? hederaQuote(res.headers['payment-required'], agent.endpoint, agent.payTo)
           : res.statusCode === 200 && res.headers['hirepros-price'] === '0' ? 'Free / request' : undefined;
         res.destroy();
-        resolve(price === unknownQuote ? undefined : price);
+        resolve(price);
       });
       req.on('error', reject);
       req.end(brief);

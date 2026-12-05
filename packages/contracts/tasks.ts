@@ -8,6 +8,7 @@ export function isSkill(value: unknown): value is Skill {
 }
 export interface Agent {
   name: string; endpoint: string; skill: Skill; demo: boolean;
+  payTo?: string;
 }
 export interface Listing extends Agent {
   managed: boolean; enabled: boolean; completed: number; accepted: number; rejected: number;
