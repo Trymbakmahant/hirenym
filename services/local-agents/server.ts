@@ -9,6 +9,7 @@ import { generateThumbnail } from './thumbnail.js';
 import { modelStatus } from './ollama.js';
 import { hederaChallenge, hederaSettlementHeader, decodeHederaPayment, verifyHederaPayment, settleHederaPayment } from '../../sponsors/hedera.js';
 import { quoteTinybars } from './pricing.js';
+import { PaidJobs } from './paid-jobs.js';
 
 type Run = (task: string, page: PageContext | undefined, input: { sourceText?: string; image?: unknown }) => Promise<TaskResult>;
 
@@ -16,7 +17,8 @@ type Run = (task: string, page: PageContext | undefined, input: { sourceText?: s
 
 // Settled payments are final; a retry of the same payment resumes its original job
 // instead of charging again. Keyed by the exact payment signature bytes.
-const settledJobs = new Map<string, { output: TaskResult; settlement: { payer: string; transaction: string; network: string; amount?: string } }>();
+const settledJobs = new PaidJobs<{ output: TaskResult; settlement: Awaited<ReturnType<typeof settleHederaPayment>>;
+  cost?: Awaited<ReturnType<typeof payInputSupplier>> }>();
 
 // The profitable-agent loop: this maker earns customer revenue into its own testnet
 // account and pays its input supplier out of the same account, at a lower cost, so
@@ -115,31 +117,20 @@ createServer(async (req, res) => {
         res.setHeader('Payment-Required', challenge);
         return reply(402, { error: 'Payment required.' });
       }
-      const signatureKey = Buffer.from(String(signature)).toString('base64').slice(0, 96);
-      const prior = settledJobs.get(signatureKey);
-      if (prior) {
-        // Idempotent retry: the job was already paid for and completed; return the
-        // original result and receipt without executing or charging again.
-        res.setHeader('Payment-Response', hederaSettlementHeader(prior.settlement));
-        res.setHeader('HirePros-Idempotent-Replay', 'true');
-        return reply(200, prior.output);
-      }
       const authorization = decodeHederaPayment(signature);
-      await verifyHederaPayment(authorization, endpoint, payTo, amount);
-      const page = parsePageContext(input.page);
-      const output = await agent.run(input.task, page, input);
-      const settlement = await settleHederaPayment(authorization, endpoint, payTo, amount);
-      if (settledJobs.size > 500) settledJobs.clear();
-      settledJobs.set(signatureKey, { output, settlement });
+      const { output, settlement, cost } = await settledJobs.run(authorization.payload.transaction,
+        JSON.stringify([bound, name, endpoint, payTo, amount, input, authorization.accepted]), async () => {
+          await verifyHederaPayment(authorization, endpoint, payTo, amount);
+          const output = await agent.run(input.task, parsePageContext(input.page), input);
+          const settlement = await settleHederaPayment(authorization, endpoint, payTo, amount);
+          const cost = await payInputSupplier(input.task).catch(err => {
+            console.error('input supplier payment failed:', err instanceof Error ? err.message : err);
+            return undefined;
+          });
+          return { output, settlement, cost };
+        });
       res.setHeader('Payment-Response', hederaSettlementHeader(settlement));
-      try {
-        const cost = await payInputSupplier(input.task);
-        if (cost) res.setHeader('HirePros-Input-Cost', JSON.stringify(cost));
-      } catch (costError) {
-        // The job is already paid for and delivered; a failed supplier payment is
-        // operator economics, never a customer-facing failure. Surface it for operators.
-        console.error('input supplier payment failed:', costError instanceof Error ? costError.message : costError);
-      }
+      if (cost) res.setHeader('HirePros-Input-Cost', JSON.stringify(cost));
       return reply(200, output);
     }
     if (quoting) {

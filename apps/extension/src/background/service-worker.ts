@@ -30,9 +30,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     void (async () => {
       // The registry origin is operator-configurable for the hosted judge deployment;
       // it must stay an http(s) origin the manifest is allowed to reach.
-      const { registryOrigin } = await chrome.storage.sync.get({ registryOrigin: 'http://127.0.0.1:4173' });
+      const { registryOrigin } = await chrome.storage.sync.get({ registryOrigin: __REGISTRY_ORIGIN__ });
       const origin = typeof registryOrigin === 'string' && /^https?:\/\/[\w.-]+(?::\d+)?$/.test(registryOrigin)
-        ? registryOrigin : 'http://127.0.0.1:4173';
+        ? registryOrigin : __REGISTRY_ORIGIN__;
       const res = await fetch(`${origin}/api/ext/${msg.path}`, {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(msg.body), signal: AbortSignal.timeout(200000)

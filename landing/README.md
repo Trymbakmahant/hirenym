@@ -1,6 +1,4 @@
 # HirePros landing page (static)
 
-Deploy to Vercel: import this directory as the project root — no build command, no framework.
-
-**Before deploying**: replace `https://YOUR-REGISTRY.onrender.com` in `index.html` (3 links)
-with the real Render registry URL.
+Deploy to Vercel with this directory as the project root. Set `HIREPROS_REGISTRY_ORIGIN`
+to your Render HTTPS origin (no trailing slash). Vercel runs `node build.mjs` and serves `dist/`.

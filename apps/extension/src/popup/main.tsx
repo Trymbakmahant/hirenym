@@ -168,10 +168,10 @@ function Popup() {
     setPinned(next);
     await chrome.storage.sync.set({ pinLauncher: next });
   }
-  const [origin, setOrigin] = useState('http://127.0.0.1:4173');
+  const [origin, setOrigin] = useState(__REGISTRY_ORIGIN__);
   const [originSaved, setOriginSaved] = useState('');
   useEffect(() => {
-    void chrome.storage.sync.get({ registryOrigin: 'http://127.0.0.1:4173' }).then(s => setOrigin(String(s.registryOrigin)));
+    void chrome.storage.sync.get({ registryOrigin: __REGISTRY_ORIGIN__ }).then(s => setOrigin(String(s.registryOrigin)));
   }, []);
   async function saveOrigin() {
     const clean = origin.trim().replace(/\/+$/, '');

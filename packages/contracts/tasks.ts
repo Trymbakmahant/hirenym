@@ -48,6 +48,7 @@ export interface HealthCheck {
   detail: string;
 }
 export interface AnalyticsSnapshot extends Snapshot {
+  manualLedgerEnabled: boolean;
   recentRuns: RunRecord[];
   ledger: LedgerEntry[];
   readiness: {

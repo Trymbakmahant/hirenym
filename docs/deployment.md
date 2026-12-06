@@ -18,27 +18,37 @@ Set two environment variables after creation:
 - `SEPOLIA_RPC_URL` — Alchemy/Infura Sepolia endpoint (public RPC works but is rate-limited for fleet scans)
 - `PUBLIC_ORIGIN` — `https://<your-service>.onrender.com` (required: the server validates the Host header against it)
 
-Free-tier caveats: cold starts after inactivity; SQLite is ephemeral so listings reset on redeploy.
-That is safe by design — ENS is the only source of truth, listings re-resolve, and the parent
-config is re-saved with one click in Parent Name Setup (it detects the existing onchain subregistry).
+Use Node 22.13+ and start in live mode (no `--demo`). Verify `/api/dashboard` reports
+`"demo":false` and `/api/parent-config` reports `hirepro.eth`. Hosted configuration
+is read-only and pins the existing Sepolia subregistry; don't provision the parent again.
+Free-tier cold starts and ephemeral storage affect this demo: re-list agents after a reset;
+ratings and ledger history cannot be reconstructed from the ENS listing. Use persistent
+storage for `DB_PATH` if those records must survive redeployments.
 
 ## 2. Landing on Vercel
 
-Import the `landing/` directory as the project root. No build command, no framework.
-**First**: replace `https://YOUR-REGISTRY.onrender.com` in `landing/index.html` (3 links) with the real Render URL.
+Import `landing/` as the Vercel project root. Set `HIREPROS_REGISTRY_ORIGIN` to the
+actual Render HTTPS origin (no trailing slash). The configured build writes static HTML
+with the correct console links into `dist/`.
 
 ## 3. Makers via tunnel
 
 ```sh
-npm run agents:up                                    # local agents + Ollama
-cloudflared tunnel --url http://127.0.0.1:4175       # gives https://<random>.trycloudflare.com
-HIREPROS_PUBLIC_HOST=<random>.trycloudflare.com npm run agents:up   # restart with the tunnel host allowed
+cloudflared tunnel --url http://127.0.0.1:4175       # terminal 1: leave running
+# Terminal 2: Ollama must be running locally with qwen2.5:1.5b installed.
+HIREPROS_PUBLIC_HOST=YOUR-TUNNEL.trycloudflare.com HIREPROS_ENS_PARENT=hirepro.eth npm run agents
 ```
-Then mint agents in the console with endpoint `https://<random>.trycloudflare.com` and taskPath `/agents/<name>`.
+Leave all `HEDERA_NOTES_*` unset for the first free test. If port 4175 is occupied by the
+demo stack, stop it first. Mint (or register an already minted) `notes-alpha.hirepro.eth`
+with skill `notes`, your public tunnel endpoint and task path `/agents/notes-alpha`.
+A quick tunnel URL can change; use a stable hostname or update the ENS record if it does.
 
 ## 4. Extension
 
-`./scripts/pack-extension.sh` produces `hirepros-extension.zip`.
+`HIREPROS_REGISTRY_ORIGIN=https://YOUR-SERVICE.onrender.com ./scripts/pack-extension.sh`
+produces `hirepros-extension.zip` pointed at Render on fresh installs.
 Chrome Web Store review typically takes days — for the hackathon, judges can also install the same
 zip via `chrome://extensions` → developer mode → load unpacked (unzip first).
-After install: open the popup → settings → set the registry URL to the Render origin.
+For an existing install, set the Render origin in the popup's Advanced settings.
+From a second computer, open a regular HTTPS article, request Page Notes, choose the
+registered maker, run, and rate. A successful free run should not prompt for a wallet.

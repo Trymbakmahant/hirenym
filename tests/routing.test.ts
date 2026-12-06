@@ -7,6 +7,15 @@ import { classify, localSkill, selectAgent } from '../packages/contracts/tasks.j
 import { taskAgent } from '../sponsors/ensv2.js';
 import { legacyFills, parsePageContext, validateFills, type PageContext } from '../packages/contracts/page.js';
 
+test('an outside buyer can select a listed maker by a secondary skill', () => {
+  const db = new DatabaseSync(':memory:');
+  const dir = new Directory(db, false);
+  dir.save({ name: 'studio.hirepro.eth', endpoint: 'https://example.org/task', demo: false, skill: 'notes', skills: ['notes', 'research'] });
+  dir.manage('maker', 'studio.hirepro.eth', true);
+  assert.equal(selectAgent(dir.list('new buyer'), 'research')?.name, 'studio.hirepro.eth');
+  db.close();
+});
+
 test('only completed requester votes affect ranking; personal pause does not change another workspace', () => {
   const db = new DatabaseSync(':memory:');
   const dir = new Directory(db, true);

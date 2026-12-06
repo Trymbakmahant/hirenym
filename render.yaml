@@ -1,8 +1,6 @@
 # Render blueprint: the HirePros registry (API + maker console) as a single web service.
 # SQLite lives on the instance filesystem — free tier is ephemeral, so agent listings and
-# the parent config reset on redeploy. Re-saving the parent config takes one click in the
-# console (Parent Name Setup detects the existing onchain subregistry), and agent listings
-# re-resolve from ENS, which remains the only source of truth by design.
+# ratings and ledger reset on redeploy. The hosted parent fleet is pinned in the registry.
 services:
   - type: web
     name: hirepros-registry
@@ -10,6 +8,7 @@ services:
     plan: free
     buildCommand: npm ci && npm run build
     startCommand: node dist/apps/registry/server.js
+    healthCheckPath: /api/dashboard
     envVars:
       - key: HOST
         value: 0.0.0.0

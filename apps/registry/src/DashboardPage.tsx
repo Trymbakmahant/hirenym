@@ -754,7 +754,7 @@ export function DashboardPage({ onNavigate }: Props) {
               </div>
             </section>
 
-            <section className="panel-box">
+            {snapshot?.manualLedgerEnabled && <section className="panel-box">
               <div className="panel-head">
                 <h2 id={ledgerHeadingId} className="panel-heading">Log Hedera Tx</h2>
               </div>
@@ -822,7 +822,7 @@ export function DashboardPage({ onNavigate }: Props) {
                   Record tx
                 </Button>
               </form>
-            </section>
+            </section>}
           </div>
 
           <section className="panel-box">

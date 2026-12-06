@@ -119,7 +119,7 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
   // The run skill is the buyer-requested capability (one of the maker's declared
   // skills), and document metadata is forwarded so usage pricing recomputes exactly.
   const payload = JSON.stringify({ task, skill: runSkill ?? agent.skill, page, image, sourceText, document: documentMeta });
-  const maxBytes = agent.skill === 'thumbnail' ? 3_000_000 : 32768;
+  const maxBytes = (runSkill ?? agent.skill) === 'thumbnail' ? 3_000_000 : 32768;
   const paymentHeader = payment ? encodePaymentSignatureHeader(payment as never) : undefined;
   let raw: string;
   let settlement: Settlement | undefined;
@@ -188,7 +188,7 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
     }
   }
   return { result, fields: Object.keys(fields).length ? fields : undefined,
-    image: agent.skill === 'thumbnail' ? parseImageArtifact(parsed.image) : undefined,
+    image: (runSkill ?? agent.skill) === 'thumbnail' ? parseImageArtifact(parsed.image) : undefined,
     fills: page ? (parsed.fills === undefined ? legacyFills(result, fields, page) : validateFills(parsed.fills, page)) : undefined,
     ...(settlement ? { payment: settlement } : {}),
     ...(inputCost ? { inputCost } : {}) };

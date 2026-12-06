@@ -48,14 +48,15 @@ export class Directory {
   private ensureColumns() {
     const cardCols = (this.db.prepare('PRAGMA table_info(cards)').all() as { name: string }[]).map(c => c.name);
     if (!cardCols.includes('pay_to')) this.db.exec('ALTER TABLE cards ADD COLUMN pay_to TEXT;');
+    if (!cardCols.includes('skills')) this.db.exec('ALTER TABLE cards ADD COLUMN skills TEXT;');
     const runCols = (this.db.prepare('PRAGMA table_info(runs)').all() as { name: string }[]).map(c => c.name);
     for (const [col, type] of [['channel', 'TEXT'], ['quote', 'TEXT'], ['latency_ms', 'INTEGER'], ['created_at', 'INTEGER']] as const) {
       if (!runCols.includes(col)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${col} ${type};`);
     }
   }
   save(a: Agent) {
-    this.db.prepare('INSERT OR REPLACE INTO cards(name, skill, endpoint, demo, pay_to) VALUES(?,?,?,?,?)')
-      .run(a.name, a.skill, a.endpoint, +a.demo, a.payTo ?? null);
+    this.db.prepare('INSERT OR REPLACE INTO cards(name, skill, endpoint, demo, pay_to, skills) VALUES(?,?,?,?,?,?)')
+      .run(a.name, a.skill, a.endpoint, +a.demo, a.payTo ?? null, a.skills ? JSON.stringify(a.skills) : null);
   }
   manage(owner: string, name: string, active: boolean) {
     this.db.prepare('INSERT OR REPLACE INTO subscriptions VALUES(?,?,?)').run(owner, name, +active);
@@ -72,6 +73,7 @@ export class Directory {
         name: String(row.name),
         endpoint: String(row.endpoint),
         skill: row.skill as Agent['skill'],
+        ...(row.skills ? { skills: JSON.parse(String(row.skills)) as Agent['skills'] } : {}),
         demo: !!row.demo,
         ...(row.pay_to ? { payTo: String(row.pay_to) } : {}),
         managed: row.managedState !== null,
@@ -113,6 +115,9 @@ export class Directory {
       latencyMs: typeof row.latency_ms === 'number' ? row.latency_ms : null,
       createdAt: typeof row.created_at === 'number' ? row.created_at : 0,
     }));
+  }
+  hasLedgerTx(direction: NewLedgerEntry['direction'], txId: string) {
+    return !!this.db.prepare('SELECT 1 FROM ledger WHERE direction=? AND tx_id=? LIMIT 1').get(direction, txId);
   }
   addLedgerEntry(entry: NewLedgerEntry): LedgerEntry {
     const record: LedgerEntry = {

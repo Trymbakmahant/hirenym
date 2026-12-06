@@ -18,6 +18,10 @@ import { hederaPriceDisplay, hederaRequirementValid, hederaAudit, hederaAuditTop
 
 const port = Number(process.env.PORT || 4173);
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://127.0.0.1:${port}`);
+const localOperator = origin.hostname === '127.0.0.1' && (process.env.HOST || '127.0.0.1') === '127.0.0.1';
+const hostedFleet = {
+  name: 'hirepro.eth', registry: '0xCB7aB64124ab05c145D143918FC99030136A8756', registryDeployBlock: '12280370',
+};
 const demo = process.argv.includes('--demo');
 const localAgents = demo && process.argv.includes('--local-agents');
 mkdirSync('.data', { recursive: true });
@@ -77,7 +81,7 @@ createServer(async (req, res) => {
       // The operator's ENSv2 parent configuration, written by scripts/ens-setup.ts.
       // The mint UI needs the parent name and its UserRegistry address; nothing secret here.
       try {
-        const config = JSON.parse(readFileSync('.data/ens-parent.json', 'utf8'));
+        const config = localOperator ? JSON.parse(readFileSync('.data/ens-parent.json', 'utf8')) : hostedFleet;
         if (typeof config?.name !== 'string' || typeof config?.registry !== 'string') throw Error('bad config');
         return reply(200, { name: config.name, registry: config.registry, resolverImpl: '0x115eb53f0c60696633855f90b138178fb40b2b2c',
           verifiableFactory: '0xda70306c98e97ece36f997a21368e53298572991', registryDeployBlock: config.registryDeployBlock ?? null });
@@ -86,13 +90,21 @@ createServer(async (req, res) => {
       }
     }
     if (path === '/api/parent-config' && req.method === 'POST') {
+      if (!localOperator || req.headers.origin !== origin.origin || req.headers['content-type'] !== 'application/json') {
+        return reply(403, { error: 'Parent setup is local-only. The hosted fleet is read-only.' });
+      }
       // Browser-provisioned parent setup (ParentSetup.tsx): the operator signs every
       // transaction in their own wallet, then hands the result here. Nothing is trusted —
       // both the subregistry pointer and ownership are re-verified onchain before the
       // configuration is written, so a forged POST cannot redirect the mint flow.
       try {
         const chunks: Buffer[] = [];
-        for await (const chunk of req) chunks.push(chunk as Buffer);
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 4096) return reply(413, { error: 'Request too large.' });
+          chunks.push(chunk as Buffer);
+        }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const label = String(body.label ?? '');
         const registry = String(body.registry ?? '') as Address;
@@ -131,6 +143,7 @@ createServer(async (req, res) => {
         agents,
         recentRuns: directory.recentRuns(),
         ledger,
+        manualLedgerEnabled: localOperator,
         readiness: {
           ensRpcConfigured: Boolean(process.env.SEPOLIA_RPC_URL),
           paidMakersCount: agents.filter(a => Boolean(a.payTo)).length,
@@ -187,6 +200,7 @@ createServer(async (req, res) => {
       return reply(200, { checkedAt: Date.now(), checks, localRuntime });
     }
     if (path === '/api/ledger') {
+      if (!localOperator) return reply(403, { error: 'Hosted ledger entries are recorded by the payment flow only.' });
       const direction = body.direction === 'revenue' || body.direction === 'cost' ? body.direction : undefined;
       const agentName = typeof body.agentName === 'string' ? body.agentName.trim() : '';
       const amountTinybars = typeof body.amountTinybars === 'string' ? body.amountTinybars.trim() : '';
@@ -242,9 +256,9 @@ createServer(async (req, res) => {
           await Promise.allSettled(enabled.slice(i, i + 8).map(async listing => {
             const maker = listing.demo ? listing : await live(listing.name);
             const bid = await requestQuote(maker, JSON.stringify({ maker: maker.name, ...JSON.parse(brief) }));
-            if (!bid || maker.skill !== skill) return;
+            if (!bid || !offersSkill(maker, skill)) return;
             const expiry = Date.now() + 300000;
-            candidates.push({ name: maker.name, endpoint: maker.endpoint, skill: maker.skill, accepted: listing.accepted,
+            candidates.push({ name: maker.name, endpoint: maker.endpoint, skill, accepted: listing.accepted,
               rejected: listing.rejected, score: score(listing), quote: bid.quote,
               ...(bid.requirements ? { paymentRequirements: bid.requirements as Candidate['paymentRequirements'] } : {}),
               ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry, bid.quote, maker.payTo)}` });
@@ -282,13 +296,13 @@ createServer(async (req, res) => {
       const output = await dispatch(current, body.task, page, image, sourceText, payment,
         doc ? { format: doc.format, bytes: doc.bytes } : undefined, skill);
       const id = directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
-      if (output.payment) {
+      if (payment && output.payment && !directory.hasLedgerTx('revenue', output.payment.transaction)) {
         directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: output.payment.amount ?? '0',
           counterparty: output.payment.payer || 'unknown payer', purpose: `Paid ${skill} run via extension`, txId: output.payment.transaction });
         void hederaAudit({ jobId: id, direction: 'revenue', amountTinybars: output.payment.amount ?? '0',
           counterparty: output.payment.payer || 'unknown', txId: output.payment.transaction });
       }
-      if (output.inputCost) {
+      if (payment && output.inputCost && !directory.hasLedgerTx('cost', output.inputCost.txId)) {
         directory.addLedgerEntry({ direction: 'cost', agentName: current.name, amountTinybars: output.inputCost.amount,
           counterparty: output.inputCost.supplier, purpose: `Input supplier payment for ${skill} run`, txId: output.inputCost.txId });
         void hederaAudit({ jobId: id, direction: 'cost', amountTinybars: output.inputCost.amount,
@@ -311,7 +325,7 @@ createServer(async (req, res) => {
       return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
     }
     const started = Date.now();
-    const output = await dispatch(current, body.task);
+    const output = await dispatch(current, body.task, undefined, undefined, undefined, undefined, undefined, skill);
     return reply(200, { ...output, id: directory.record(owner, current.name, { channel: 'console', latencyMs: Date.now() - started }) });
   } catch (e) {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
