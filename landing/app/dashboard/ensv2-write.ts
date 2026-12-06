@@ -7,6 +7,7 @@ export const VERIFIABLE_FACTORY = '0xda70306c98e97ece36f997a21368e53298572991' a
 export const PERMISSIONED_RESOLVER_IMPL = '0x115eb53f0c60696633855f90b138178fb40b2b2c' as const;
 
 export const ALL_ROLES = BigInt('0x' + '1'.repeat(64));
+export const ROLE_REGISTRAR = 1n;
 
 export const factoryAbi = parseAbi([
   'function deployProxy(address implementation, uint256 salt, bytes data) returns (address proxy)',
@@ -16,6 +17,7 @@ export const resolverInitAbi = parseAbi([
   'function initialize((address account, uint256 roleBitmap)[] grants, bytes[] calls)',
 ]);
 export const userRegistryAbi = parseAbi([
+  'function hasRootRoles(uint256 roleBitmap, address account) view returns (bool)',
   'function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expiry) returns (uint256 tokenId)',
 ]);
 export const resolverWriteAbi = parseAbi([

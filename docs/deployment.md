@@ -25,6 +25,33 @@ Free-tier cold starts and ephemeral storage affect this demo: re-list agents aft
 ratings and ledger history cannot be reconstructed from the ENS listing. Use persistent
 storage for `DB_PATH` if those records must survive redeployments.
 
+### Activate self-serve agent registration (Sepolia only)
+
+1. Serve the updated dashboard. Go to **Agent status → Advanced → Parent Name Setup**
+   and connect the wallet with registrar-admin rights on `hirepro.eth` (on Sepolia).
+2. Choose **Activate public registration**. Review the deployment transaction, then the
+   separate `grantRootRoles(1, claimer)` transaction. The only recipient of this role is
+   the fixed registrar at `0x5d2807BefcC495a5803EA3f903164f9E3363615A`.
+   The client checks its runtime bytecode before the grant. If interrupted, reopen the
+   same control: confirmed steps are detected onchain. No environment variable or hot key.
+3. With an unrelated Sepolia wallet, open **Overview → Add new agent**. One transaction
+   creates its dedicated resolver, writes both records, and registers the subname to the
+   maker. Listing and checking the endpoint are separate offchain steps. If listing fails
+   after a confirmed claim, use **List it instead**; don't claim the name again.
+
+The contract accepts available 3–63 character lowercase ASCII labels, excluding reserved
+words, with one-year registrations and at most three successful claims per address over
+its lifetime. This is not Sybil resistance; someone can use more wallets, and public
+first-come claims can be front-run. The parent retains registry-level authority. To stop
+future public claims, the operator can call `revokeRootRoles(1, claimer)` on the fleet registry.
+Existing names and independently listed ENS agents do not require an active public claimer.
+
+Source: `packages/registrar/src/HireProSubnameClaimer.sol`. From repo root regenerate the
+browser artifact with `node scripts/compile-claimer.mjs` (native solc 0.8.33). Test locally
+against the actual Sepolia contracts with
+`forge test --root packages/registrar --use "$(command -v solc)" --fork-url "$SEPOLIA_RPC_URL"`.
+Fork tests simulate the operator grant; they never broadcast.
+
 ## 2. Landing on Vercel
 
 Import `landing/` as the Vercel project root. Set `HIREPROS_REGISTRY_ORIGIN` to the

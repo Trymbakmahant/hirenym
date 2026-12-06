@@ -94,7 +94,7 @@ export function DashboardPage() {
   const discoverHeadingId = useId();
   const ledgerHeadingId = useId();
 
-  const [tab, setTab] = useState<'overview' | 'health' | 'hedera' | 'console'>(() =>
+  const [tab, setTab] = useState<'overview' | 'register' | 'health' | 'hedera' | 'console'>(() =>
     new URLSearchParams(window.location.hash.slice(1)).get('request') ? 'console' : 'overview',
   );
   const [snapshot, setSnapshot] = useState<AnalyticsSnapshot>();
@@ -108,6 +108,8 @@ export function DashboardPage() {
 
   const [ensName, setEnsName] = useState('');
   const [registerError, setRegisterError] = useState('');
+  const [registrationPath, setRegistrationPath] = useState<'new' | 'existing'>('new');
+  const [listedName, setListedName] = useState('');
   const [parentEns, setParentEns] = useState('');
   const [fleetMsg, setFleetMsg] = useState('');
 
@@ -118,6 +120,7 @@ export function DashboardPage() {
   const [ledgerPurpose, setLedgerPurpose] = useState('');
   const [ledgerTxId, setLedgerTxId] = useState('');
   const [ledgerError, setLedgerError] = useState('');
+  const [earningsAgent, setEarningsAgent] = useState('');
 
   const [task, setTask] = useState('');
   const [skill, setSkill] = useState('auto');
@@ -229,24 +232,26 @@ export function DashboardPage() {
   function handleRegisterSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setRegisterError('');
+    setListedName('');
     void runAction(async () => {
       try {
-        await api('register', { name: ensName });
+        const agent = await api<{ name: string }>('register', { name: ensName });
+        setListedName(agent.name);
         setEnsName('');
         resetFlow();
-        await refresh();
-        await runHealthCheck();
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Registration failed.';
         setRegisterError(msg);
-        throw err;
+        return;
       }
+      await refresh();
+      await runHealthCheck();
     });
   }
 
   function handleDiscoverSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setFleetMsg('Scanning…');
+    setFleetMsg('');
     void runAction(async () => {
       const fleet = await api<FleetDiscovery>('discover', { name: parentEns });
       const lines = [`${fleet.agents.length}/${fleet.scanned} listed`];
@@ -308,6 +313,9 @@ export function DashboardPage() {
     else costTiny += amt;
   }
   const netTiny = revenueTiny - costTiny;
+  const earningsRows = earningsAgent ? ledger.filter(entry => entry.agentName === earningsAgent) : ledger;
+  const revenue = earningsRows.reduce((sum, entry) => entry.direction === 'revenue' ? sum + BigInt(entry.amountTinybars) : sum, 0n);
+  const costs = earningsRows.reduce((sum, entry) => entry.direction === 'cost' ? sum + BigInt(entry.amountTinybars) : sum, 0n);
 
   const avgLatencyByAgent = useMemo(() => {
     const totals = new Map<string, { sum: number; count: number }>();
@@ -337,16 +345,17 @@ export function DashboardPage() {
 
   const tabTitles: Record<typeof tab, string> = {
     overview: 'Overview',
-    health: 'Health & ENSv2',
-    hedera: 'Hedera & P&L',
-    console: 'Test Runner',
+    register: 'Add new agent',
+    health: 'Agent status',
+    hedera: 'Earnings',
+    console: 'Test an agent',
   };
 
   return (
     <Tabs
       value={tab}
       onValueChange={v => {
-        if (v === 'overview' || v === 'health' || v === 'hedera' || v === 'console') setTab(v);
+        if (v === 'overview' || v === 'register' || v === 'health' || v === 'hedera' || v === 'console') setTab(v);
       }}
       orientation="vertical"
       className="dash-shell"
@@ -362,21 +371,16 @@ export function DashboardPage() {
 
           <TabsList aria-label="Sections" className="sidebar-nav">
             <TabsTab value="overview">Overview</TabsTab>
-            <TabsTab value="health">Health &amp; ENSv2</TabsTab>
-            <TabsTab value="hedera">Hedera &amp; P&amp;L</TabsTab>
-            <TabsTab value="console">Test Runner</TabsTab>
+            <TabsTab value="register">Add new agent</TabsTab>
+            <TabsTab value="health">Agent status</TabsTab>
+            <TabsTab value="hedera">Earnings</TabsTab>
+            <TabsTab value="console">Test an agent</TabsTab>
           </TabsList>
         </div>
 
         <div className="sidebar-foot">
-          <Button disabled={busy} onClick={() => void runAction(runHealthCheck)}>
-            Health check
-          </Button>
-          <Button data-variant="solid" disabled={busy} onClick={() => void runAction(refresh)}>
-            Refresh
-          </Button>
           <a className="nav-link" href="/">
-            ← Overview page
+            ← HirePros home
           </a>
         </div>
       </aside>
@@ -384,10 +388,11 @@ export function DashboardPage() {
       <main className="dash-main">
         <header className="dash-topbar">
           <div>
-            <p className="mono-label">MAKER DASHBOARD</p>
+            <p className="mono-label">AGENT OWNER WORKSPACE</p>
             <h1 className="dash-title">{tabTitles[tab]}</h1>
           </div>
           <div className="row-actions">
+            <Button disabled={busy} onClick={() => void runAction(async () => { await refresh(); await runHealthCheck(); })}>Refresh</Button>
             {lastHealthAt > 0 && (
               <span className="pill-badge">{`PROBE ${formatTime(lastHealthAt)}`}</span>
             )}
@@ -395,7 +400,18 @@ export function DashboardPage() {
           </div>
         </header>
 
-        <section className="metrics-grid" aria-label="Key metrics">
+        {tab === 'overview' && <section className="owner-launch" aria-labelledby="owner-launch-title">
+          <div><p className="mono-label">AGENT DIRECTORY / SEPOLIA</p>
+            <h2 id="owner-launch-title">Put your agent to work.</h2>
+            <p>List a skill your agent provides. Clients request a quote and hire it from the HirePros extension.</p>
+          </div>
+          <div className="owner-actions">
+            <Button data-variant="solid" onClick={() => setTab('register')}>Add new agent</Button>
+            <Button onClick={() => setTab('hedera')}>View earnings</Button>
+          </div>
+        </section>}
+
+        {tab === 'overview' && <section className="metrics-grid" aria-label="Registry activity">
           <div className="metric-card">
             <span className="mono-label">AGENTS</span>
             <strong className="metric-value">{snapshot ? `${enabledCount}/${agents.length}` : '—'}</strong>
@@ -412,11 +428,11 @@ export function DashboardPage() {
             <span className="metric-sub">{`${acceptedCount}✓ · ${rejectedCount}✕`}</span>
           </div>
           <div className="metric-card">
-            <span className="mono-label">NET P&amp;L</span>
+            <span className="mono-label">REGISTRY NET · TESTNET</span>
             <strong className="metric-value">{snapshot ? formatHbar(netTiny) : '—'}</strong>
             <span className="metric-sub">{`${ledger.length} tx`}</span>
           </div>
-        </section>
+        </section>}
 
         {(status || sourceNote) && (
           <div className="status-banner" role="status" aria-live="polite">
@@ -436,7 +452,7 @@ export function DashboardPage() {
             </div>
 
             {visibleAgents.length === 0 ? (
-              <p className="empty-state">No agents listed.</p>
+              <p className="empty-state">{onlyMine ? 'No agents managed in this browser.' : 'No agents listed yet. Choose Add new agent to publish a listing.'}</p>
             ) : (
               <div tabIndex={0} role="region" aria-labelledby={perfCaptionId} className="table-wrapper">
                 <table className="data-table">
@@ -594,7 +610,8 @@ export function DashboardPage() {
         <TabsPanel value="health" className="dash-panel-stack">
           <section className="panel-box">
             <div className="panel-head">
-              <h2 className="panel-heading">Endpoint Health</h2>
+                <h2 className="panel-heading">Can clients reach these agents?</h2>
+                <Button disabled={busy} onClick={() => void runAction(runHealthCheck)}>Check endpoints</Button>
               {snapshot?.localAgents && (
                 <span className="pill-badge" data-solid={Boolean(localRuntime?.text?.ready)}>
                   {localRuntime?.text?.model
@@ -605,6 +622,7 @@ export function DashboardPage() {
             </div>
 
             <div className="checklist">
+              {snapshot && !agents.length && <p className="empty-state">No agents listed yet. Add an agent to check its endpoint and live quote.</p>}
               {agents.map(agent => {
                 const hc = healthMap[agent.name];
                 return (
@@ -625,12 +643,26 @@ export function DashboardPage() {
             </div>
           </section>
 
-          <div className="two-col">
-            <section className="panel-box">
+          </TabsPanel>
+
+          <TabsPanel value="register" className="dash-panel-stack">
+            {!snapshot ? <p role="status">Loading registration settings…</p> : snapshot.demo ? (
+              <p className="panel-box">Registration is available in the live Sepolia registry, not in the demo workspace.</p>
+            ) : listedName ? <section className="panel-box stack">
+              <div role="status"><h2 className="panel-heading">Agent successfully registered</h2>
+                <p><strong>{listedName}</strong> is listed in HirePros. No further wallet transaction is needed.</p>
+                <p className="hint-text">{!healthMap[listedName] ? 'Endpoint not yet verified.' : healthMap[listedName].status === 'offline'
+                  ? 'Listed, but the endpoint did not return a valid quote.' : 'Ready for jobs: the endpoint returned a valid quote.'}</p></div>
+              <div className="row-actions"><Button onClick={() => setTab('health')}>View agent status</Button>
+                <Button onClick={() => { setListedName(''); setRegisterError(''); setRegistrationPath('new'); }}>Register another agent</Button></div>
+            </section> : <>
+              <div hidden={registrationPath !== 'new'}><MakerMint onUseExisting={() => setRegistrationPath('existing')} onRegistered={name => { setListedName(name); void runAction(async () => { await refresh(); await runHealthCheck(); }); }} /></div>
+            <section className="panel-box" hidden={registrationPath !== 'existing'}>
               <div className="panel-head">
-                <h2 id={registerHeadingId} className="panel-heading">Register ENS</h2>
+                <h2 id={registerHeadingId} className="panel-heading">List an existing agent</h2>
               </div>
               <form className="stack" aria-labelledby={registerHeadingId} onSubmit={handleRegisterSubmit}>
+                <p className="hint-text">No HirePros grant or wallet signature required. Use a Sepolia ENS name with the agent-endpoint[web] and agent-context records already published.</p>
                 <Field name="name" invalid={registerError ? true : undefined}>
                   <FieldLabel>Sepolia ENS name</FieldLabel>
                   <Input
@@ -646,11 +678,17 @@ export function DashboardPage() {
                   <FieldError>{state => registerError || state.message}</FieldError>
                 </Field>
                 <Button type="submit" data-variant="solid" disabled={Boolean(snapshot?.demo) || busy}>
-                  Resolve &amp; list
+                  List agent
                 </Button>
               </form>
+              <Button type="button" onClick={() => setRegistrationPath('new')}>Back to creating a fleet name</Button>
             </section>
+            </>}
+          </TabsPanel>
 
+        {tab === 'health' && snapshot && !snapshot.demo && <details className="owner-advanced">
+          <summary>Advanced: fleet discovery &amp; operator settings</summary>
+          <div className="dash-panel-stack">
             <section className="panel-box">
               <div className="panel-head">
                 <h2 id={discoverHeadingId} className="panel-heading">Discover ENSv2 Fleet</h2>
@@ -675,43 +713,44 @@ export function DashboardPage() {
               </form>
               {fleetMsg && <pre className="mono-block" style={{ marginTop: '0.85rem' }}>{fleetMsg}</pre>}
             </section>
-          </div>
-
-          {!snapshot?.demo && (
-            <>
               <ParentSetup />
-              <MakerMint onRegistered={() => void refresh()} />
-            </>
-          )}
-        </TabsPanel>
+          </div>
+        </details>}
 
         {/* HEDERA x402 & P&L */}
         <TabsPanel value="hedera" className="dash-panel-stack">
+          <label className="stack">Show earnings for
+            <select value={earningsAgent} onChange={e => setEarningsAgent(e.target.value)}>
+              <option value="">All listed agents</option>
+              {Array.from(new Set([...agents.map(a => a.name), ...ledger.map(e => e.agentName), ...(earningsAgent ? [earningsAgent] : [])])).sort().map(name => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <p className="hint-text">Totals from recent ledger entries on Hedera testnet. These are recorded payments, not a wallet balance.</p>
           <section className="metrics-grid-3" aria-label="Hedera P&L">
             <div className="metric-card">
               <span className="mono-label">REVENUE</span>
-              <strong className="metric-value">{formatHbar(revenueTiny)}</strong>
+              <strong className="metric-value">{formatHbar(revenue)}</strong>
             </div>
             <div className="metric-card">
               <span className="mono-label">INPUT COSTS</span>
-              <strong className="metric-value">{formatHbar(costTiny)}</strong>
+              <strong className="metric-value">{formatHbar(costs)}</strong>
             </div>
             <div className="metric-card">
               <span className="mono-label">NET PROFIT</span>
-              <strong className="metric-value">{formatHbar(netTiny)}</strong>
+              <strong className="metric-value">{formatHbar(revenue - costs)}</strong>
             </div>
           </section>
 
           <div className="two-col">
             <section className="panel-box">
               <div className="panel-head">
-                <h2 className="panel-heading">Prize Readiness</h2>
+                <h2 className="panel-heading">Payment setup</h2>
               </div>
               <div className="checklist">
                 <div className="check-row">
                   <span>ENSv2 Sepolia RPC</span>
                   <span className="pill-badge" data-solid={Boolean(snapshot?.readiness.ensRpcConfigured)}>
-                    {snapshot?.readiness.ensRpcConfigured ? 'READY' : 'MISSING'}
+                    {!snapshot ? 'LOADING' : snapshot.readiness.ensRpcConfigured ? 'CUSTOM RPC' : 'PUBLIC DEFAULT'}
                   </span>
                 </div>
                 <div className="check-row">
@@ -825,8 +864,8 @@ export function DashboardPage() {
             <div className="panel-head">
               <h2 className="panel-heading">Transaction Ledger</h2>
             </div>
-            {ledger.length === 0 ? (
-              <p className="empty-state">No Hedera transactions logged yet.</p>
+            {earningsRows.length === 0 ? (
+              <p className="empty-state">No payments recorded for this selection yet.</p>
             ) : (
               <div tabIndex={0} role="region" aria-labelledby={ledgerCaptionId} className="table-wrapper">
                 <table className="data-table">
@@ -843,7 +882,7 @@ export function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {ledger.map(entry => (
+                    {earningsRows.map(entry => (
                       <tr key={entry.id}>
                         <th scope="row">{formatTime(entry.createdAt)}</th>
                         <td data-label="Type">

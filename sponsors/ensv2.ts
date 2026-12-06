@@ -37,8 +37,7 @@ export function webDestination(value: string): string {
 }
 
 export async function sepoliaClient(): Promise<PublicClient> {
-  const { SEPOLIA_RPC_URL: rpc } = process.env;
-  if (!rpc) throw Error('Registry operator: configure SEPOLIA_RPC_URL.');
+  const rpc = process.env.SEPOLIA_RPC_URL?.trim() || 'https://ethereum-sepolia-rpc.publicnode.com';
   const client = createPublicClient({ chain: sepolia, transport: http(rpc) });
   if (await client.getChainId() !== sepolia.id) throw Error('RPC is not on Sepolia.');
   return client as PublicClient;

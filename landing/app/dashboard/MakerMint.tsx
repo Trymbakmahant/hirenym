@@ -4,8 +4,9 @@
 // maker per-key setter roles (EAC), and write the two HirePros records. The agent
 // is then auto-registered in the directory after onchain confirmation.
 import { useEffect, useState } from 'react';
-import { useAccount, usePublicClient, useWalletClient } from 'wagmi';
+import { useAccount, usePublicClient, useReadContract, useWalletClient } from 'wagmi';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
+import { useQuery } from '@tanstack/react-query';
 import {
   encodeAbiParameters, encodeFunctionData, keccak256, stringToHex, namehash,
   parseEventLogs, toHex, zeroAddress, type Address, type Hash,
@@ -16,8 +17,9 @@ import { Button } from '@ui-sdk/react/button';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { api } from './api.js';
+import { claimer, claimAbi, claimState, fleetRegistry } from './public-claims';
 import {
-  ALL_ROLES, PERMISSIONED_RESOLVER_IMPL, VERIFIABLE_FACTORY,
+  ALL_ROLES, ROLE_REGISTRAR, PERMISSIONED_RESOLVER_IMPL, VERIFIABLE_FACTORY,
   factoryAbi, resolverInitAbi, resolverWriteAbi, userRegistryAbi,
 } from './ensv2-write.js';
 
@@ -26,7 +28,7 @@ type Step = { label: string; hash?: Hash; done: boolean };
 
 const skillChoices = ['form', 'notes', 'thumbnail', 'email', 'video', 'research'] as const;
 
-export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
+export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name: string) => void; onUseExisting: () => void }) {
   const { address, isConnected, chain } = useAccount();
   const { data: walletClient } = useWalletClient();
   const publicClient = usePublicClient();
@@ -40,7 +42,10 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
   const [steps, setSteps] = useState<Step[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [registeredName, setRegisteredName] = useState('');
+  const [claimedName, setClaimedName] = useState('');
+  const isPublicFleet = parent?.name === 'hirepro.eth' && parent.registry?.toLowerCase() === fleetRegistry.toLowerCase();
+  const publicAccess = useQuery({ queryKey: ['public-registrar', claimer, publicClient?.chain.id],
+    queryFn: () => claimState(publicClient!), enabled: !!(isPublicFleet && publicClient), retry: 1 });
 
   useEffect(() => {
     const load = () => void api<ParentConfig>('parent-config', undefined, 'GET').then(setParent).catch(() => setParent({ name: null }));
@@ -50,11 +55,19 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
   }, []);
 
   const wrongChain = isConnected && chain?.id !== 11155111;
-  const labelValid = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label);
+  const access = useReadContract({
+    chainId: 11155111, address: parent?.registry, abi: userRegistryAbi,
+    functionName: 'hasRootRoles', args: [ROLE_REGISTRAR, address ?? zeroAddress],
+    query: { enabled: !!(!isPublicFleet && address && parent?.registry && !wrongChain), retry: 1 },
+  });
+  const authorized = isConnected && !wrongChain && (isPublicFleet
+    ? publicAccess.data === 'active' && !publicAccess.isError : !access.isError && access.data === true);
+  const labelValid = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) && label.slice(2, 4) !== '--' &&
+    (!isPublicFleet || (label.length >= 3 && !['www','admin','root','hirepro','support','ens','hedera'].includes(label)));
   const endpointValid = /^https:\/\/[^\s/$.?#].\S*$/.test(endpoint) || endpoint === '';
   const payToValid = /^0\.0\.[1-9]\d{0,18}$/.test(payTo) || payTo === '';
   const pathValid = taskPath.startsWith('/') && !taskPath.includes('?') && !taskPath.includes('#');
-  const ready = isConnected && !wrongChain && parent?.name && labelValid && skills.length > 0
+  const ready = authorized && parent?.name && labelValid && skills.length > 0
     && endpoint && endpointValid && pathValid && payToValid && !busy;
 
   function toggleSkill(skill: string) {
@@ -62,9 +75,39 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
   }
 
   async function mint() {
-    if (!walletClient || !publicClient || !address || !parent?.name || !parent.registry) return;
-    setError(''); setRegisteredName('');
-    const fullName = normalize(`${label}.${parent.name}`);
+    if (!ready || !walletClient || !publicClient || !address || !parent?.name || !parent.registry) return;
+    setError('');
+    let fullName: string;
+    try { fullName = normalize(`${label}.${parent.name}`); } catch { setError('Choose a valid ENS name.'); return; }
+    const pricing = baseTinybars && /^\d{1,19}$/.test(baseTinybars)
+      ? Object.fromEntries(skills.map(s => [s, { baseTinybars }])) : undefined;
+    const context = JSON.stringify({ hirepros: {
+      ...(skills.length === 1 ? { skill: skills[0] } : { skills }), taskPath,
+      ...(payTo ? { hederaTestnetPayTo: payTo } : {}), ...(pricing ? { pricing } : {}),
+    } });
+    setClaimedName('');
+    if (isPublicFleet) {
+      setBusy(true);
+      setSteps([]);
+      let mined = false;
+      try {
+        if (await claimState(publicClient) !== 'active') throw Error('Public registration is not active.');
+        const { request } = await publicClient.simulateContract({ account: address, address: claimer,
+          abi: claimAbi, functionName: 'claim', args: [label, endpoint, context] });
+        const hash = await walletClient.writeContract(request);
+        setSteps([{ label: `Claim ${fullName} and publish agent records`, hash, done: false }]);
+        if ((await publicClient.waitForTransactionReceipt({ hash })).status !== 'success') throw Error('Claim reverted. The name was not registered.');
+        mined = true;
+        setSteps([{ label: 'Name claimed and records published', hash, done: true }]);
+        setClaimedName(fullName);
+        await api('register', { name: fullName });
+        onRegistered(fullName);
+      } catch (e) {
+        setError(mined ? `Directory listing failed: ${e instanceof Error ? e.message.slice(0, 240) : 'Registry unavailable.'}`
+          : e instanceof Error ? e.message.slice(0, 350) : 'Claim failed.');
+      } finally { setBusy(false); }
+      return;
+    }
     const plan: Step[] = [
       { label: 'Deploy dedicated PermissionedResolver', done: false },
       { label: `Register ${fullName} (ERC-1155)`, done: false },
@@ -85,6 +128,9 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
       return hash;
     };
     try {
+      const permission = await access.refetch();
+      if (permission.isError) throw Error('Could not verify minting access. No transaction was submitted.');
+      if (!permission.data) throw Error(`This wallet no longer has minting access on ${parent.name}.`);
       // 1. A dedicated resolver per agent: EAC grants on it can never leak across agents.
       const version = BigInt(Date.now());
       const salt = BigInt(keccak256(encodeAbiParameters(
@@ -120,51 +166,68 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
       // 4+5. The two HirePros records, written by the maker's own wallet.
       await write(3, { address: resolver, abi: resolverWriteAbi, functionName: 'setText',
         args: [dnsName, 'agent-endpoint[web]', endpoint] });
-      const pricing = baseTinybars && /^\d{1,19}$/.test(baseTinybars)
-        ? Object.fromEntries(skills.map(s => [s, { baseTinybars }])) : undefined;
-      const context = JSON.stringify({ hirepros: {
-        ...(skills.length === 1 ? { skill: skills[0] } : { skills }),
-        taskPath,
-        ...(payTo ? { hederaTestnetPayTo: payTo } : {}),
-        ...(pricing ? { pricing } : {}),
-      } });
       await write(4, { address: resolver, abi: resolverWriteAbi, functionName: 'setText',
         args: [dnsName, 'agent-context', context] });
 
       // 6. The registry resolves and validates the confirmed records, then lists the agent.
+      setClaimedName(fullName);
       await api('register', { name: fullName });
       mark(5);
-      setRegisteredName(fullName);
-      onRegistered?.();
+      onRegistered(fullName);
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Mint failed.';
       setError(/registrar|roles|permission/i.test(message)
-        ? `${message} — the maker wallet needs ROLE_REGISTRAR on the parent registry: npm run ens:setup -- --grant ${address}`
+        ? `Ask the fleet operator to grant ${address} permission to register names, then try again.`
         : message.length < 300 ? message : 'Mint failed. Check the wallet prompt and try again.');
     } finally { setBusy(false); }
   }
 
-  if (!parent) return null;
+  if (claimedName) return <section className="panel-box stack" aria-live="polite">
+    <h2 className="panel-heading">Name confirmed on Sepolia</h2>
+    <strong>{claimedName}</strong>
+    <p>{busy ? 'Listing the agent in HirePros…' : 'Only the directory listing remains. No wallet signature or additional gas is needed.'}</p>
+    {error && <p role="alert">{error}</p>}
+    {!busy && <Button onClick={async () => {
+      setBusy(true); setError('');
+      try { await api('register', { name: claimedName }); onRegistered(claimedName); }
+      catch (e) { setError(e instanceof Error ? e.message : 'Listing failed. Please retry.'); }
+      finally { setBusy(false); }
+    }}>Retry directory listing</Button>}
+  </section>;
   return (
     <section className="panel-box">
       <div className="panel-head">
-        <h2 className="panel-heading">Mint Agent Subname</h2>
+        <h2 className="panel-heading">Register a new agent</h2>
         <ConnectButton chainStatus="none" showBalance={false} />
       </div>
-      {!parent.name && (
+      {!parent && <p role="status">Loading fleet settings…</p>}
+      {parent && !parent.name && (
         <p className="hint-text">
-          No parent fleet configured yet — the operator completes the <strong>Parent Name Setup</strong> panel above once, then this form opens.
+          No fleet is configured yet. Use an existing ENS name, or ask the operator to complete setup under Agent status → Advanced.
         </p>
       )}
-      {parent.name && (
+      {parent?.name && (
         <div className="stack">
+          <p className="hint-text">{isPublicFleet ? 'Bring a public HTTPS agent endpoint and a wallet with Sepolia gas. Public claims last one year, up to three per wallet. No personal operator grant is needed.' : `Bring a public HTTPS endpoint and a Sepolia wallet authorized by the ${parent.name} operator.`}</p>
           {wrongChain && <p className="warn-text">Switch the wallet to Sepolia.</p>}
+          {isConnected && !wrongChain && !authorized && <div className="panel-box" role="status">
+            <p>{isPublicFleet ? publicAccess.isError ? 'Could not verify public registration on Sepolia.'
+              : publicAccess.isPending ? 'Checking public registration…' : 'Public claims are awaiting activation by the fleet operator. Existing agent listings remain open.'
+              : access.isError ? 'We couldn’t check your minting access on Sepolia.' : access.data === false
+              ? `This wallet doesn’t have minting access on ${parent.name} yet. Only names under this fleet need a grant.`
+              : 'Checking this wallet’s minting access on Sepolia…'}</p>
+            <Button type="button" onClick={onUseExisting}>List an existing .eth agent without approval →</Button>{' '}
+            <Button type="button" disabled={access.isFetching || publicAccess.isFetching} onClick={() => { if (isPublicFleet) void publicAccess.refetch(); else void access.refetch(); }}>Recheck access</Button>
+          </div>}
+          {(authorized || busy) && <>
           <Field name="label">
-            <FieldLabel>Agent label · .{parent.name}</FieldLabel>
+            <FieldLabel>Agent name</FieldLabel>
             <Input value={label} onValueChange={setLabel} placeholder="notes-alpha" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            <span className="hint-text">Clients will see <strong>{label || 'your-agent'}.{parent.name}</strong>.</span>
+            {label && !labelValid && <span className="warn-text">Choose an unreserved lowercase name with letters, digits or interior hyphens{isPublicFleet ? ' (3–63 characters)' : ''}.</span>}
           </Field>
           <Field name="endpoint">
-            <FieldLabel>Public HTTPS endpoint</FieldLabel>
+            <FieldLabel>Your agent’s public HTTPS address</FieldLabel>
             <Input value={endpoint} onValueChange={setEndpoint} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
           </Field>
           <Field name="taskPath">
@@ -172,9 +235,11 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
             <Input value={taskPath} onValueChange={setTaskPath} placeholder="/task" disabled={busy} />
           </Field>
           <Field name="payTo">
-            <FieldLabel>Hedera testnet recipient (optional)</FieldLabel>
+            <FieldLabel>Payout account · Hedera testnet (optional)</FieldLabel>
             <Input value={payTo} onValueChange={setPayTo} placeholder="0.0.12345" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            <span className="hint-text">For paid tasks, enter the account that receives testnet HBAR and have your endpoint return a paid quote. Leave blank for free tasks.</span>
           </Field>
+          <details><summary>Optional: advertise a starting rate</summary>
           <Field name="baseTinybars">
             <FieldLabel>Advertised base rate in tinybars (optional)</FieldLabel>
             <Input value={baseTinybars} onValueChange={setBaseTinybars} placeholder="100000000" inputMode="numeric" disabled={busy} />
@@ -184,15 +249,18 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
               the user approves and pays. Leave empty if your pricing is fully dynamic.
             </p>
           </Field>
+          </details>
+          <strong>What can clients hire this agent to do?</strong>
           <div className="skill-picker" role="group" aria-label="Agent skills">
             {skillChoices.map(skill => (
-              <button key={skill} type="button" className="chip-toggle" data-active={skills.includes(skill)}
+              <button key={skill} type="button" className="chip-toggle" data-active={skills.includes(skill)} aria-pressed={skills.includes(skill)}
                 onClick={() => toggleSkill(skill)} disabled={busy}>{skill}</button>
             ))}
           </div>
           <Button type="button" data-variant="solid" disabled={!ready} onClick={() => void mint()}>
-            {busy ? 'Minting…' : 'Mint onchain'}
+            {busy ? 'Registering…' : 'Register on Sepolia'}
           </Button>
+          </>}
           {steps.length > 0 && (
             <ol className="mint-steps">
               {steps.map((step, i) => (
@@ -205,17 +273,12 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
               ))}
             </ol>
           )}
-          {registeredName && (
-            <p className="hint-text">
-              Live:{' '}
-              <a href={`https://sepolia.app.ens.domains/${registeredName}`} target="_blank" rel="noreferrer">
-                {registeredName} ↗
-              </a>
-            </p>
-          )}
           {error && <p className="warn-text">{error}</p>}
         </div>
       )}
+      {(!isConnected || wrongChain || authorized || !parent?.name) && <Button type="button" disabled={busy} onClick={onUseExisting}>
+        Already have a configured .eth agent? List it instead →
+      </Button>}
     </section>
   );
 }

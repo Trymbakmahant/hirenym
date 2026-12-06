@@ -12,7 +12,9 @@ import { Button } from '@ui-sdk/react/button';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { api } from './api.js';
-import { ALL_ROLES, PERMISSIONED_RESOLVER_IMPL, VERIFIABLE_FACTORY, factoryAbi, resolverInitAbi } from './ensv2-write.js';
+import { ActivateClaims } from './ActivateClaims';
+import { fleetRegistry } from './public-claims';
+import { ALL_ROLES, ROLE_REGISTRAR, PERMISSIONED_RESOLVER_IMPL, VERIFIABLE_FACTORY, factoryAbi, resolverInitAbi } from './ensv2-write.js';
 
 const ETH_REGISTRY = '0xd4ebcbbdf463c9c45784603db0ddd499bc44a8b4' as const;
 const USER_REGISTRY_IMPL = '0x9bd8a88719068d09ecee662f36c0e3856708366a' as const;
@@ -23,7 +25,6 @@ const registryAbi = parseAbi([
 ]);
 const userRegistryInitAbi = parseAbi(['function initialize((address account, uint256 roleBitmap)[] grants)']);
 const grantRolesAbi = parseAbi(['function grantRootRoles(uint256 roleBitmap, address account) returns (bool)']);
-const ROLE_REGISTRAR = 1n;
 
 type Step = { label: string; hash?: Hash; done: boolean };
 
@@ -143,12 +144,14 @@ export function ParentSetup() {
             <a href={`https://sepolia.etherscan.io/address/${configured.registry}`} target="_blank" rel="noreferrer">etherscan ↗</a></p>
           {isConnected && (
             <>
+              {configured.name === 'hirepro.eth' && configured.registry.toLowerCase() === fleetRegistry.toLowerCase() && <ActivateClaims />}
+              <details><summary>Advanced: delegate direct registrar authority</summary>
               <Field name="grant-maker">
                 <FieldLabel>Grant a maker minting access</FieldLabel>
                 <Input value={maker} onChange={e => setMaker(e.target.value)} placeholder="0x maker wallet address"
                   autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={grantState.busy} />
               </Field>
-              <p className="muted-note">Gives the wallet ROLE_REGISTRAR on your fleet — they can mint <code>&lt;name&gt;.{configured.name}</code> subnames owned by themselves. You keep no access to their records or funds.</p>
+              <p className="muted-note">Only for trusted operators. A direct registrar grant can bypass public claim rules. Ordinary makers do not need this grant.</p>
               <Button type="button" onClick={() => void grant()} disabled={grantState.busy || !maker}>
                 {grantState.busy ? 'Waiting for signature…' : 'Grant maker access'}
               </Button>
@@ -156,6 +159,7 @@ export function ParentSetup() {
                 <p className="muted-note">tx: <a href={`https://sepolia.etherscan.io/tx/${grantState.hash}`} target="_blank" rel="noreferrer">etherscan ↗</a>{grantState.done ? ' — granted ✓' : ''}</p>
               )}
               {grantState.error && <p className="error-note">{grantState.error}</p>}
+              </details>
             </>
           )}
         </div>

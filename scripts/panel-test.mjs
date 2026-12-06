@@ -1,5 +1,5 @@
-// Interactive render test: open the live dashboard, click the Health tab, verify the
-// ParentSetup + MakerMint panels render, capture console errors, take a screenshot.
+// Exercise the owner onboarding UI without submitting transactions.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
@@ -19,7 +19,7 @@ const send = (method, params = {}, sessionId) => new Promise(res => {
   ws.send(JSON.stringify({ id: mid, method, params, ...(sessionId ? { sessionId } : {}) }));
 });
 const errors = [];
-const { result: { targetId } } = await send('Target.createTarget', { url: 'http://127.0.0.1:4173/dashboard' });
+const { result: { targetId } } = await send('Target.createTarget', { url: process.env.DASHBOARD_URL || 'http://127.0.0.1:4173/dashboard' });
 const { result: { sessionId } } = await send('Target.attachToTarget', { targetId, flatten: true });
 await send('Runtime.enable', {}, sessionId);
 await send('Page.enable', {}, sessionId);
@@ -31,39 +31,56 @@ ws.addEventListener('message', e => {
 const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId)).result?.result?.value;
 await new Promise(r => setTimeout(r, 4000));
 
-// click the Health & ENSv2 tab
-const clicked = await evaluate(`(() => {
-  const tabs = [...document.querySelectorAll('[role="tab"], button')];
-  const health = tabs.find(t => /health/i.test(t.textContent));
-  if (health) { health.click(); return 'clicked: ' + health.textContent.trim().slice(0, 40); }
-  return 'tab not found — buttons: ' + tabs.map(t => t.textContent.trim().slice(0, 20)).join('|');
-})()`);
-console.log(clicked);
-await new Promise(r => setTimeout(r, 2500));
-
-const check = await evaluate(`(() => {
-  const text = document.body.innerText;
-  return {
-    parentSetup: text.includes('Parent Name Setup'),
-    provisionBtn: text.includes('Provision fleet subregistry'),
-    connectBtn: text.includes('Connect'),
-    mintPanel: /Agent label|Mint/i.test(text),
-    pricingNote: text.includes('quotes the real price per task'),
-    advertisedLabel: text.includes('Advertised base rate'),
-    fleetLive: text.includes('Fleet live'),
-    grantLabel: text.includes('Grant a maker minting access'),
-    roleNote: text.includes('ROLE_REGISTRAR'),
-  };
-})()`);
-console.log('render checks:', JSON.stringify(check, null, 1));
-await evaluate('window.scrollTo(0, document.body.scrollHeight)');
-await new Promise(r => setTimeout(r, 800));
-const shot = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
-if (shot.result?.data) {
-  const { writeFileSync } = await import('node:fs');
-  writeFileSync('/tmp/panel-health-tab.png', Buffer.from(shot.result.data, 'base64'));
-  console.log('screenshot: /tmp/panel-health-tab.png');
+const click = async (selector, text) => {
+  assert.equal(await evaluate(`(() => {
+    const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length && el.textContent.trim().includes(${JSON.stringify(text)}));
+    if (el) el.click(); return !!el;
+  })()`), true, `Missing control: ${text}`);
+};
+const expectText = async text => {
+  for (let i = 0; i < 40; i++) {
+    if (await evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`)) return;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.fail(`Missing text: ${text}`);
+};
+try {
+  for (const width of [1280, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await click('[role="tab"]', 'Overview');
+    await click('.owner-actions button', 'Add new agent');
+    if (width !== 1280 && await evaluate(`document.body.innerText.includes('List an existing agent')`)) {
+      await click('button', 'Back to creating a fleet name');
+    }
+    await expectText('Register a new agent');
+    await click('button', 'List it instead');
+    await expectText('List an existing agent');
+    await click('[role="tab"]', 'Agent status');
+    await expectText('Check endpoints');
+    await click('[role="tab"]', 'Earnings');
+    await expectText('Show earnings for');
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `Overflow at ${width}px`);
+    console.log(`Owner overview, registration paths, status and earnings passed at ${width}px.`);
+  }
+  if (process.env.LOCAL_LISTING_SMOKE === '1') {
+    assert.equal(new URL(process.env.DASHBOARD_URL).hostname, '127.0.0.1');
+    await click('[role="tab"]', 'Add new agent');
+    await expectText('List an existing agent');
+    await evaluate(`(() => {
+      const input = document.querySelector('input[placeholder="studio.yourname.eth"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'alpha.hirepro.eth');
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    await click('button', 'List agent');
+    for (let i = 0; i < 60 && !await evaluate(`document.body.innerText.includes('Agent successfully registered')`); i++) {
+      await new Promise(r => setTimeout(r, 500));
+    }
+    await expectText('alpha.hirepro.eth is listed');
+    assert.equal(await evaluate(`document.body.innerText.includes('Register on Sepolia')`), false);
+    console.log('Existing ENS listing succeeded without minting; success replaces the form.');
+  }
+  assert.deepEqual(errors.filter(e => !e.includes('Error checking Cross-Origin-Opener-Policy')), []);
+} finally {
+  ws.close();
+  chrome.kill();
 }
-console.log('console errors:', errors.length ? errors.slice(0, 4) : 'none');
-chrome.kill();
-process.exit(0);

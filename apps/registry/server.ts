@@ -1,7 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
-import { createPublicClient, http, parseAbi, isAddress, isAddressEqual, getAddress, keccak256, stringToBytes, zeroAddress, type Address } from 'viem';
-import { sepolia } from 'viem/chains';
+import { parseAbi, isAddress, isAddressEqual, getAddress, keccak256, stringToBytes, zeroAddress, type Address } from 'viem';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,7 +9,7 @@ import { parsePageContext } from '../../packages/contracts/page.js';
 import { imageBrief } from '../../packages/contracts/image.js';
 import { documentInfo, maxDocumentBytes } from '../../packages/contracts/document.js';
 import { extractDocument } from './document.js';
-import { discoverAgents, resolveAgent, taskAgent } from '../../sponsors/ensv2.js';
+import { discoverAgents, resolveAgent, sepoliaClient, taskAgent } from '../../sponsors/ensv2.js';
 import { Directory } from './directory.js';
 import { dispatch, probeAgent, requestQuote } from './dispatch.js';
 import { hederaPriceDisplay, hederaRequirementValid, hederaAudit, hederaAuditTopicConfigured } from '../../sponsors/hedera.js';
@@ -113,7 +112,7 @@ createServer(async (req, res) => {
         const registry = String(body.registry ?? '') as Address;
         if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) throw Error('Invalid label.');
         if (!isAddress(registry)) throw Error('Invalid registry address.');
-        const client = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com') });
+        const client = await sepoliaClient();
         const parentAbi = parseAbi([
           'function getSubregistry(string label) view returns (address)',
           'function getState(uint256 anyId) view returns ((uint8 status, uint64 expiry, address latestOwner, uint256 tokenId, uint256 resource))',
