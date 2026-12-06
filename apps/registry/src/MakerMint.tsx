@@ -150,7 +150,7 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
       </div>
       {!parent.name && (
         <p className="hint-text">
-          No parent fleet configured. Run <code>npm run ens:setup -- --name &lt;parent&gt;</code> once as the operator.
+          No parent fleet configured yet — the operator completes the <strong>Parent Name Setup</strong> panel above once, then this form opens.
         </p>
       )}
       {parent.name && (
@@ -173,8 +173,13 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
             <Input value={payTo} onValueChange={setPayTo} placeholder="0.0.12345" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
           </Field>
           <Field name="baseTinybars">
-            <FieldLabel>Base price in tinybars (optional)</FieldLabel>
+            <FieldLabel>Advertised base rate in tinybars (optional)</FieldLabel>
             <Input value={baseTinybars} onValueChange={setBaseTinybars} placeholder="100000000" inputMode="numeric" disabled={busy} />
+            <p className="muted-note" style={{ margin: '0.25rem 0 0' }}>
+              Informational only — buyers never pay this fixed number. Your agent quotes the real
+              price per task in its <code>/quote</code> response, and that dynamic quote is what
+              the user approves and pays. Leave empty if your pricing is fully dynamic.
+            </p>
           </Field>
           <div className="skill-picker" role="group" aria-label="Agent skills">
             {skillChoices.map(skill => (

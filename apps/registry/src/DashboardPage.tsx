@@ -26,6 +26,7 @@ import type {
 import type { RoutePath } from './App.js';
 import { api } from './api.js';
 import { MakerMint } from './MakerMint.js';
+import { ParentSetup } from './ParentSetup.js';
 
 interface Props {
   onNavigate: (to: RoutePath) => void;
@@ -681,7 +682,10 @@ export function DashboardPage({ onNavigate }: Props) {
           </div>
 
           {!snapshot?.demo && (
-            <MakerMint onRegistered={() => void refresh()} />
+            <>
+              <ParentSetup />
+              <MakerMint onRegistered={() => void refresh()} />
+            </>
           )}
         </TabsPanel>
 

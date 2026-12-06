@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createPublicClient, http, parseAbi, isAddress, isAddressEqual, getAddress, keccak256, stringToBytes, zeroAddress, type Address } from 'viem';
+import { sepolia } from 'viem/chains';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +83,43 @@ createServer(async (req, res) => {
           verifiableFactory: '0xda70306c98e97ece36f997a21368e53298572991', registryDeployBlock: config.registryDeployBlock ?? null });
       } catch {
         return reply(200, { name: null });
+      }
+    }
+    if (path === '/api/parent-config' && req.method === 'POST') {
+      // Browser-provisioned parent setup (ParentSetup.tsx): the operator signs every
+      // transaction in their own wallet, then hands the result here. Nothing is trusted —
+      // both the subregistry pointer and ownership are re-verified onchain before the
+      // configuration is written, so a forged POST cannot redirect the mint flow.
+      try {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const label = String(body.label ?? '');
+        const registry = String(body.registry ?? '') as Address;
+        if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) throw Error('Invalid label.');
+        if (!isAddress(registry)) throw Error('Invalid registry address.');
+        const client = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com') });
+        const parentAbi = parseAbi([
+          'function getSubregistry(string label) view returns (address)',
+          'function getState(uint256 anyId) view returns ((uint8 status, uint64 expiry, address latestOwner, uint256 tokenId, uint256 resource))',
+        ]);
+        const ethRegistry = getAddress('0xd4ebcbbdf463c9c45784603db0ddd499bc44a8b4');
+        const [pointer, state] = await Promise.all([
+          client.readContract({ address: ethRegistry, abi: parentAbi, functionName: 'getSubregistry', args: [label] }),
+          client.readContract({ address: ethRegistry, abi: parentAbi, functionName: 'getState', args: [BigInt(keccak256(stringToBytes(label)))] }),
+        ]);
+        if (!isAddressEqual(pointer, registry)) throw Error('Onchain subregistry pointer does not match the claimed registry.');
+        if (state.status !== 2) throw Error(`${label}.eth is not registered on ENSv2 Sepolia.`);
+        const owner = String(body.owner ?? '');
+        if (!isAddress(owner) || !isAddressEqual(state.latestOwner, owner as Address)) throw Error('Claimed owner does not match the onchain owner.');
+        mkdirSync('.data', { recursive: true });
+        const config = { name: `${label}.eth`, registry, resolver: zeroAddress,
+          registryDeployBlock: String(body.registryDeployBlock ?? '0'), tokenId: state.tokenId.toString(),
+          owner, configuredAt: new Date().toISOString() };
+        writeFileSync('.data/ens-parent.json', JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+        return reply(200, { ok: true, name: config.name });
+      } catch (error) {
+        return reply(400, { error: error instanceof Error ? error.message.slice(0, 300) : 'Invalid parent configuration.' });
       }
     }
     if (path === '/api/analytics' && req.method === 'GET') {
