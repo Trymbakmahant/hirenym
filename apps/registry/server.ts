@@ -317,4 +317,4 @@ createServer(async (req, res) => {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });
   }
-}).listen(port, '127.0.0.1', () => console.log(`HirePros ${localAgents ? 'local AI agents' : demo ? 'sandbox' : 'Sepolia'}: ${origin.origin}`));
+}).listen(port, process.env.HOST || '127.0.0.1', () => console.log(`HirePros ${localAgents ? 'local AI agents' : demo ? 'sandbox' : 'Sepolia'}: ${origin.origin}`));
