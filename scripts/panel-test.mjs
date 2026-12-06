@@ -50,6 +50,9 @@ const check = await evaluate(`(() => {
     mintPanel: /Agent label|Mint/i.test(text),
     pricingNote: text.includes('quotes the real price per task'),
     advertisedLabel: text.includes('Advertised base rate'),
+    fleetLive: text.includes('Fleet live'),
+    grantLabel: text.includes('Grant a maker minting access'),
+    roleNote: text.includes('ROLE_REGISTRAR'),
   };
 })()`);
 console.log('render checks:', JSON.stringify(check, null, 1));

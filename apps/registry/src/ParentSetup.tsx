@@ -3,7 +3,7 @@
 // PermissionedResolver + UserRegistry through the VerifiableFactory, point the parent
 // at the fleet subregistry, then hand the verified configuration to the registry server,
 // which re-checks every fact onchain before accepting it.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAccount, usePublicClient, useWalletClient } from 'wagmi';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { encodeFunctionData, keccak256, stringToBytes, parseEventLogs, toHex, zeroAddress, type Address, type Hash } from 'viem';
@@ -22,6 +22,8 @@ const registryAbi = parseAbi([
   'function setSubregistry(uint256 anyId, address registry)',
 ]);
 const userRegistryInitAbi = parseAbi(['function initialize((address account, uint256 roleBitmap)[] grants)']);
+const grantRolesAbi = parseAbi(['function grantRootRoles(uint256 roleBitmap, address account) returns (bool)']);
+const ROLE_REGISTRAR = 1n;
 
 type Step = { label: string; hash?: Hash; done: boolean };
 
@@ -34,6 +36,34 @@ export function ParentSetup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [finished, setFinished] = useState('');
+  const [configured, setConfigured] = useState<{ name: string; registry: Address } | null>(null);
+  const [maker, setMaker] = useState('');
+  const [grantState, setGrantState] = useState<{ busy: boolean; hash?: Hash; error?: string; done?: boolean }>({ busy: false });
+
+  useEffect(() => {
+    const load = () => void api<{ name: string | null; registry?: Address }>('parent-config', undefined, 'GET')
+      .then(c => { if (c.name && c.registry) setConfigured({ name: c.name, registry: c.registry }); })
+      .catch(() => undefined);
+    load();
+    window.addEventListener('hirepros:parent-configured', load);
+    return () => window.removeEventListener('hirepros:parent-configured', load);
+  }, []);
+
+  async function grant() {
+    if (!walletClient || !publicClient || !configured) return;
+    setGrantState({ busy: true });
+    try {
+      if (!/^0x[0-9a-fA-F]{40}$/.test(maker)) throw Error('Enter a valid 0x maker wallet address.');
+      const hash = await walletClient.writeContract({ address: configured.registry, abi: grantRolesAbi,
+        functionName: 'grantRootRoles', args: [ROLE_REGISTRAR, maker as Address] });
+      setGrantState({ busy: true, hash });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw Error('grantRootRoles reverted onchain.');
+      setGrantState({ busy: false, hash, done: true });
+    } catch (e) {
+      setGrantState({ busy: false, error: e instanceof Error ? e.message.slice(0, 250) : String(e) });
+    }
+  }
 
   const patch = (i: number, p: Partial<Step>) => setSteps(s => s.map((x, j) => (j === i ? { ...x, ...p } : x)));
 
@@ -107,7 +137,30 @@ export function ParentSetup() {
       <div className="panel-head"><h2 className="panel-heading">Parent Name Setup</h2></div>
       <p className="muted-note">One-time onchain provisioning, signed in your wallet — no private keys anywhere. Connect the wallet that owns your <code>.eth</code> parent on Sepolia ENSv2.</p>
       <ConnectButton />
-      {isConnected && (
+      {configured && (
+        <div className="stack" style={{ marginTop: 12 }}>
+          <p className="ok-note">Fleet live: <strong>{configured.name}</strong> — subregistry <code>{configured.registry.slice(0, 10)}…{configured.registry.slice(-6)}</code>{' '}
+            <a href={`https://sepolia.etherscan.io/address/${configured.registry}`} target="_blank" rel="noreferrer">etherscan ↗</a></p>
+          {isConnected && (
+            <>
+              <Field name="grant-maker">
+                <FieldLabel>Grant a maker minting access</FieldLabel>
+                <Input value={maker} onChange={e => setMaker(e.target.value)} placeholder="0x maker wallet address"
+                  autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={grantState.busy} />
+              </Field>
+              <p className="muted-note">Gives the wallet ROLE_REGISTRAR on your fleet — they can mint <code>&lt;name&gt;.{configured.name}</code> subnames owned by themselves. You keep no access to their records or funds.</p>
+              <Button type="button" onClick={() => void grant()} disabled={grantState.busy || !maker}>
+                {grantState.busy ? 'Waiting for signature…' : 'Grant maker access'}
+              </Button>
+              {grantState.hash && (
+                <p className="muted-note">tx: <a href={`https://sepolia.etherscan.io/tx/${grantState.hash}`} target="_blank" rel="noreferrer">etherscan ↗</a>{grantState.done ? ' — granted ✓' : ''}</p>
+              )}
+              {grantState.error && <p className="error-note">{grantState.error}</p>}
+            </>
+          )}
+        </div>
+      )}
+      {isConnected && !configured && (
         <div className="stack" style={{ marginTop: 12 }}>
           <Field name="parent-label">
             <FieldLabel>Parent label (.eth)</FieldLabel>
