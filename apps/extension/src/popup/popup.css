@@ -20,6 +20,12 @@ p{color:var(--muted);font-size:14px}label{display:grid;gap:5px}
 input,button{font:inherit;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--paper);padding:10px}
 input{width:100%;background:#fff;font:14px var(--mono)}button,summary{cursor:pointer}button{font-weight:bold}button:hover{background:#e9f2cf}button:disabled{opacity:.48;cursor:not-allowed}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #498866;outline-offset:2px}
+.restore-select{position:relative;display:block}
+.restore-select select{appearance:none;width:100%;min-height:44px;padding:10px 40px 10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:15px Georgia,serif;cursor:pointer}
+.restore-select::after{content:"";position:absolute;right:16px;top:calc(50% - 5px);width:7px;height:7px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+.restore-select select:hover{border-color:var(--ink)}
+.restore-select select:focus-visible{outline:3px solid #498866;outline-offset:2px}
+@media(forced-colors:active){.restore-select select{appearance:auto}.restore-select::after{display:none}}
 .primary,.launch{background:var(--lime);border-color:var(--ink)}.quiet,nav button,.invert{background:none;border:none;text-decoration:underline}
 code{display:block;overflow-wrap:anywhere;border:1px dashed var(--line);padding:9px}
 .balance{background:repeating-linear-gradient(140deg,#ffffff06 0 1px,transparent 1px 9px),var(--ink);color:var(--paper);padding:15px 17px;border-radius:17px 17px 5px}

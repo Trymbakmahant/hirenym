@@ -82,6 +82,7 @@ export interface TaskResult {
 }
 export interface ExtensionRun extends TaskResult {
   onchainReview?: boolean;
+  rateToken?: string;
   id: string; name: string; skill: Skill; accepted: number; rejected: number; score: number;
   payment?: PaymentReceipt;
 }

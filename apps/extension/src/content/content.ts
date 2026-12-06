@@ -278,6 +278,7 @@ const defaults: Record<Skill, string> = {
     delete q('[data-context]').dataset.notes;
     reviewedDocument = undefined;
     route = undefined; run = undefined; applied = false; rated = false;
+    q('[data-accept]').textContent = 'Accept'; q('[data-reject]').textContent = 'Reject';
     hidePayment(); q('[data-paid]').replaceChildren();
     q('[data-offers]').hidden = true; q('[data-list]').replaceChildren();
     resEl.hidden = true; q('[data-fill-heading]').hidden = true; metaEl.textContent = ''; setErr(''); updateActions(); showDescriptions();
@@ -438,7 +439,7 @@ const defaults: Record<Skill, string> = {
       }).join('\n\n') : output.result;
       resEl.hidden = false;
       q('[data-fill-heading]').hidden = false;
-      q('[data-fill-heading]').textContent = output.skill === 'notes' ? 'Page notes' : output.skill === 'thumbnail' ? 'Generated thumbnail' : 'Fill form';
+      q('[data-fill-heading]').textContent = output.skill === 'research' ? 'Research result' : output.skill === 'notes' ? 'Page notes' : output.skill === 'thumbnail' ? 'Generated thumbnail' : 'Fill form';
       if (output.image) {
         const bytes = Uint8Array.from(atob(output.image.base64), character => character.charCodeAt(0));
         q<HTMLDetailsElement>('[data-tool="upload_thumbnail"]').open = true;
@@ -466,11 +467,12 @@ const defaults: Record<Skill, string> = {
   for (const verdict of ['accept', 'reject'] as const) {
     q(`[data-${verdict}]`).onclick = async () => {
       if (!run || rated || busy) return;
-      if (run.onchainReview) { setErr('Open HirePros in the toolbar → Task activity → Review on Sepolia. Your wallet signs the verdict there.'); return; }
-      busy = true; updateActions();
+      busy = true; updateActions(); setErr('Saving feedback…');
       try {
-        await post('rate', { id: run.id, verdict }); rated = true;
-        setErr(verdict === 'accept' ? 'Accepted — thanks!' : 'Rejected — thanks!');
+        await post('rate', { id: run.id, verdict, rateToken: run.rateToken }); rated = true;
+        const label = verdict === 'accept' ? 'Accepted' : 'Rejected';
+        q(`[data-${verdict}]`).textContent = label;
+        setErr(`${label} — feedback saved for this job.${run.onchainReview ? ' A public Sepolia review is optional in Wallet → Task activity.' : ''}`);
       } catch (error) { setErr(error instanceof Error ? error.message : 'Rating failed.'); }
       finally { busy = false; updateActions(); }
     };

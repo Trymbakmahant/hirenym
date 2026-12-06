@@ -78,8 +78,15 @@ async function run() {
     const walletPage = await page(`chrome-extension://${id}/index.html`);
     await wait(walletPage, `document.body.innerText.includes('Create new wallet')`);
     const op = (op, fields = {}) => evaluate(walletPage, `chrome.runtime.sendMessage(${JSON.stringify({kind:'wallet',op,...fields})})`);
-    const created = await op('create', {passcode:'temporary-test-vault'});
+    const {data:credential} = await op('generate-phrase');
+    const fields = {credential,phrase:true,passcode:'temporary-test-vault'};
+    const identity = await op('preview-import', fields);
+    assert.ok(identity.data?.walletAlias, identity.error);
+    assert.equal((await op('status')).data.configured,false);
+    const created = await op('setup', fields);
     assert.equal(created.data.unlocked, true);
+    await op('forget');
+    assert.equal((await op('setup', fields)).data.alias,identity.data.walletAlias);
     await evaluate(walletPage, `chrome.storage.local.set({walletAccount:'0.0.123456'})`);
     await call('ServiceWorker.enable', {}, walletPage);
     await call('ServiceWorker.stopAllWorkers', {}, walletPage);
@@ -117,8 +124,12 @@ async function run() {
   const popupClick = text => evaluate(popup, `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
   await wait(popup, `document.body.innerText.includes('Create new wallet')`);
   await popupClick('Create new wallet');
+  await wait(popup, `document.querySelector('[data-recovery-phrase]')`);
+  const lastWord = await evaluate(popup, `document.querySelector('[data-recovery-phrase]').textContent.trim().split(' ').at(-1)`);
+  await popupClick('I wrote down the phrase');
+  await wait(popup, `document.body.innerText.includes('Confirm word 12')`);
   await evaluate(popup, `for (const el of document.querySelectorAll('input[type=password]')) {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'temporary-test-vault');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,el.closest('label').textContent.includes('word 12')?${JSON.stringify(lastWord)}:'temporary-test-vault');
     el.dispatchEvent(new Event('input',{bubbles:true}));
   }`);
   await popupClick('Create encrypted wallet');

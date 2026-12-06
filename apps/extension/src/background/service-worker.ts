@@ -1,4 +1,5 @@
-import { expireUnlock, lockAlarm, rememberTask, walletBalance, walletCreate, walletExport, walletForget, walletLock, walletSend, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
+import { expireUnlock, lockAlarm, markTaskVerdict, previewImport, rememberTask, walletBalance, walletExport, walletForget, walletLock, walletSend, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
+import { generatePhrase } from './import-key.js';
 
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let queue = Promise.resolve();
@@ -62,13 +63,26 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (!res.ok) throw Error(data.error || 'Agent request failed.');
       if (msg.path === 'run' && typeof data.id === 'string') {
         const settled = data.payment ? data.payment.amount ?? msg.body.payment?.accepted?.amount : '0';
+        const txId = typeof data.payment?.transaction === 'string' && data.payment.transaction
+          ? String(data.payment.transaction).slice(0, 120)
+          : undefined;
         const reviewUrl = /^[0-9a-f]{64}$/.test(data.reviewSecret ?? '') ? `${origin}/dashboard#agent=${encodeURIComponent(data.name)}&review=${data.reviewSecret}` : undefined;
         delete data.reviewSecret;
         data.onchainReview = !!reviewUrl;
         if (identity) {
-          await ordered(() => rememberTask(identity, { id: data.id, t: Date.now(), agent: String(data.name).slice(0,255),
-            skill: String(data.skill).slice(0,40), reviewUrl, amount: /^\d{1,19}$/.test(String(settled)) ? String(settled) : '0' }));
+          await ordered(() => rememberTask(identity, {
+            id: data.id,
+            t: Date.now(),
+            agent: String(data.name).slice(0, 255),
+            skill: String(data.skill).slice(0, 40),
+            reviewUrl,
+            ...(txId ? { txId } : {}),
+            amount: /^\d{1,19}$/.test(String(settled)) ? String(settled) : '0',
+          }));
         }
+      }
+      if (msg.path === 'rate' && typeof msg.body?.id === 'string' && (msg.body?.verdict === 'accept' || msg.body?.verdict === 'reject')) {
+        await ordered(() => markTaskVerdict(msg.body.id, msg.body.verdict));
       }
       respond({ data });
     })().catch(error => respond({ error: error instanceof TypeError
@@ -88,11 +102,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       switch (msg.op) {
         case 'status': return respond({ data: { ...await walletStatus(), pending: pending && !pending.signature ? {
           id: pending.id, origin: pending.origin, agent: pending.agent, amount: pending.requirements.amount, payTo: pending.requirements.payTo } : undefined } });
-        case 'create': return respond({ data: await walletCreate(String(msg.passcode || '')) });
+        case 'generate-phrase': return respond({ data: await generatePhrase() });
+        case 'preview-import': return respond({ data: await previewImport(String(msg.accountId ?? ''), String(msg.credential ?? ''), msg.phrase === true) });
         case 'export': return respond({ data: await walletExport(String(msg.passcode || '')) });
         case 'send': return respond({ data: await walletSend(String(msg.recipient), String(msg.amount), String(msg.passcode || '')) });
         case 'balance': return respond({ data: await walletBalance() });
-        case 'setup': return respond({ data: await walletSetup(String(msg.accountId ?? ''), String(msg.privateKey ?? ''), String(msg.passcode ?? '')) });
+        case 'setup': return respond({ data: await walletSetup(String(msg.accountId ?? ''), String(msg.credential ?? msg.privateKey ?? ''), String(msg.passcode ?? ''), msg.phrase === true) });
         case 'unlock': return respond({ data: await walletUnlock(String(msg.passcode ?? '')) });
         case 'lock': pending = undefined; return respond({ data: await walletLock() });
         case 'forget': pending = undefined; return respond({ data: await walletForget() });

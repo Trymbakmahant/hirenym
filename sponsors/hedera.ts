@@ -62,29 +62,30 @@ export function hederaPriceDisplay(amountTinybars: string, payTo: string): strin
 }
 
 export function hederaQuote(header: unknown, endpoint: string, expectedPayTo?: string): string | undefined {
-  if (!account(expectedPayTo) || typeof header !== 'string' || header.length > 16384) return;
-  try {
-    const challenge = decodePaymentRequiredHeader(header);
-    if (challenge.x402Version !== 2 || challenge.resource?.url !== endpoint || !Array.isArray(challenge.accepts)) return;
-    for (const r of challenge.accepts) {
-      if (!hederaRequirementValid(r, expectedPayTo)) continue;
-      return hederaPriceDisplay(r.amount, expectedPayTo);
-    }
-  } catch { /* Malformed or unsupported bids are not free bids. */ }
+  const { requirements } = inspectHederaChallenge(header, endpoint, expectedPayTo);
+  if (requirements) return hederaPriceDisplay(requirements.amount, requirements.payTo);
 }
 
 // Extract the validated payment requirements from a maker's 402 challenge so the
 // registry can hand them to the buyer's wallet and bind them into the bid ticket.
 export function hederaRequirementsFromChallenge(header: unknown, endpoint: string, expectedPayTo?: string) {
-  if (!account(expectedPayTo) || typeof header !== 'string' || header.length > 16384) return;
+  return inspectHederaChallenge(header, endpoint, expectedPayTo).requirements;
+}
+
+export function inspectHederaChallenge(header: unknown, endpoint: string, expectedPayTo?: string) {
   try {
+    if (typeof header !== 'string' || header.length > 16384) throw Error();
     const challenge = decodePaymentRequiredHeader(header);
-    if (challenge.x402Version !== 2 || challenge.resource?.url !== endpoint || !Array.isArray(challenge.accepts)) return;
+    if (challenge.x402Version !== 2 || challenge.resource?.url !== endpoint || !Array.isArray(challenge.accepts)) throw Error();
+    let mismatch: string | undefined;
     for (const r of challenge.accepts) {
-      if (!hederaRequirementValid(r, expectedPayTo)) continue;
-      return r;
+      if (!r || !account(r.payTo) || !hederaRequirementValid(r, r.payTo)) continue;
+      if (r.payTo === expectedPayTo) return { requirements: r };
+      mismatch = `payout mismatch (ENS: ${expectedPayTo ?? 'unset'}, maker: ${r.payTo})`;
     }
-  } catch { /* Invalid challenges have no usable requirements. */ }
+    if (mismatch) return { error: mismatch };
+  } catch { /* Never treat an invalid paid challenge as a free quote. */ }
+  return { error: 'invalid x402 challenge or resource URL' };
 }
 
 export type HederaSettlement = { payer: string; transaction: string; network: string; amount?: string };

@@ -31,17 +31,18 @@ const gearIcon = (
 function Popup() {
   const [s,setS] = useState<Status>(), [view,setView] = useState<View>('home'), [busy,setBusy] = useState(false);
   const [pass,setPass] = useState(''), [repeat,setRepeat] = useState(''), [secret,setSecret] = useState('');
+  const [usePhrase,setUsePhrase] = useState(true), [preview,setPreview] = useState(''), [lastWord,setLastWord] = useState('');
   const [account,setAccount] = useState(''), [recipient,setRecipient] = useState(''), [amount,setAmount] = useState('');
   const [balance,setBalance] = useState<string>(), [message,setMessage] = useState(''), [error,setError] = useState('');
   const [pinned,setPinned] = useState(false), [origin,setOrigin] = useState(__REGISTRY_ORIGIN__), [bound,setBound] = useState(false);
   const [limit,setLimit] = useState(''), [daily,setDaily] = useState(''), [count,setCount] = useState(10);
   const live = useRef(true);
-  function go(v:View) { setView(v); setPass(''); setRepeat(''); setSecret(''); setMessage(''); setError(''); }
+  function go(v:View) { setView(v); setPass(''); setRepeat(''); setSecret(''); setPreview(''); setLastWord(''); setMessage(''); setError(''); }
   async function refresh() {
     const state = await wallet<Status>('status');
     if (!live.current) return;
     setS(state);
-    if (!state.unlocked) { setSecret(''); setBalance(undefined); }
+    if (state.configured && !state.unlocked) { setSecret(''); setBalance(undefined); }
     return state;
   }
   async function readBalance() {
@@ -89,17 +90,34 @@ function Popup() {
     {!s ? <h2>Opening wallet…</h2> : !s.configured ? <>
       <small>01 / WALLET IDENTITY</small><h1>{view === 'import' ? 'Bring your wallet.' : view === 'create' ? 'Make it yours.' : 'Your agent wallet.'}</h1>
       {view !== 'import' && view !== 'create' ? <><p>One testnet identity to hire agents, approve HBAR payments and keep track of your work.</p>
-        <button className="primary" onClick={()=>go('create')}>Create new wallet</button><button onClick={()=>go('import')}>Import existing wallet</button></> : (
+        {button('Create new wallet',async()=>{const phrase=await wallet<string>('generate-phrase');go('create');setAccount('');setUsePhrase(true);setSecret(phrase);})}<button onClick={()=>{go('import');setAccount('');}}>Import existing wallet</button></> : (
         <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{
+          const fields = {credential:secret.trim(),accountId:account.trim(),phrase:usePhrase};
+          if (!preview) {
+            const identity = await wallet<{walletAccount?:string;walletAlias?:string}>('preview-import',fields);
+            setPreview(identity.walletAccount || identity.walletAlias!);
+            return;
+          }
+          if (view==='create' && lastWord.trim().toLowerCase() !== secret.split(' ').at(-1)) throw Error('Check the last word of your written backup.');
           if(pass!==repeat || pass.length<8) throw Error('Enter matching passcodes of at least eight characters.');
-          await wallet(view==='create'?'create':'setup',{passcode:pass,accountId:account.trim(),privateKey:secret.trim()});
-          go('home'); await refresh(); void readBalance();setMessage('Wallet ready. Back up your key in Wallet settings.');
+          await wallet('setup',{...fields,passcode:pass});
+          go('home'); await refresh(); void readBalance();setMessage('Wallet ready.');
         });}}>
-          <p>{view==='create' ? 'Generate a key on this device. No funds or email required.' : 'Restore a single-key Hedera testnet wallet. Your private key stays on this device.'}</p>
-          {view==='import' && <><label>Account ID (optional for ECDSA)<input value={account} onChange={e=>setAccount(e.target.value)} placeholder="0.0.12345" /></label>
-            <label>Private key · DER hex<input type="password" value={secret} autoComplete="off" onChange={e=>setSecret(e.target.value)} /></label></>}
-          {password('New passcode · 8+ characters', view === 'create')}<label>Confirm passcode<input type="password" value={repeat} onChange={e=>setRepeat(e.target.value)} required /></label>
-          {button(view==='create'?'Create encrypted wallet':'Import encrypted wallet',async()=>{},'primary',true)}{back}
+          {!preview ? view==='create' ? <>
+            <p>Write these 12 words down in order. Anyone with them can spend your funds. The phrase is shown only here and is not saved.</p>
+            <code className="sensitive" data-recovery-phrase>{secret}</code>
+          </> : <>
+            <label>Restore with<span className="restore-select"><select value={usePhrase?'phrase':'key'} onChange={e=>{setUsePhrase(e.target.value==='phrase');setSecret('');setError('');}}>
+              <option value="phrase">Recovery phrase</option><option value="key">Private key</option></select></span></label>
+            <label>{usePhrase?'English recovery phrase · 12 or 24 words':'Private key · DER or raw hex'}<input type="password" required value={secret} autoComplete="off" spellCheck={false} onChange={e=>setSecret(e.target.value)} /></label>
+            <label>Testnet account ID {usePhrase?'(optional for ECDSA)':'(required for raw keys)'}<input value={account} aria-describedby="account-help" onChange={e=>setAccount(e.target.value)} placeholder="0.0.12345" /></label>
+            <p id="account-help">{usePhrase?'Enter your public account ID to verify the match, or compare the derived ECDSA address yourself. Use the first standard account with no extra seed passphrase.':'A raw key does not say which key type it uses. We look up the public account ID to identify the type and check the match. Your private key stays on this device.'}</p>
+          </> : <>
+            <p>{account.trim()?'Verified against testnet account:':'Derived wallet address:'}</p><code>{preview}</code>
+            {view==='create' && <label>Confirm word 12 from your backup<input value={lastWord} onChange={e=>setLastWord(e.target.value)} type="password" autoComplete="off" required /></label>}
+            {password('New passcode · 8+ characters')}<label>Confirm passcode<input type="password" value={repeat} onChange={e=>setRepeat(e.target.value)} required /></label>
+          </>}
+          {button(!preview?(view==='create'?'I wrote down the phrase':'Verify wallet'):(view==='create'?'Create encrypted wallet':'Import encrypted wallet'),async()=>{},'primary',true)}{back}
         </form>
       )}
     </> : !s.unlocked ? (

@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { parseAbi, isAddress, isAddressEqual, getAddress, keccak256, stringToBytes, zeroAddress, type Address } from 'viem';
 import { createServer } from 'node:http';
@@ -45,6 +45,20 @@ const mimeTypes: Record<string, string> = {
 };
 const live = async (name: unknown) => taskAgent(await resolveAgent(name));
 const bidKey = randomBytes(32);
+const rateSecret = process.env.HIREPROS_RATINGS_ATTESTOR_KEY || process.env.DATABASE_URL
+  ? createHash('sha256').update(String(process.env.HIREPROS_RATINGS_ATTESTOR_KEY || process.env.DATABASE_URL)).digest()
+  : bidKey;
+const issueRateToken = (ownerId: string, runId: string) =>
+  `${ownerId}.${createHmac('sha256', rateSecret).update(`${ownerId}:${runId}`).digest('hex')}`;
+function verifyRateToken(token: string, runId: string): string | undefined {
+  const dot = token.indexOf('.');
+  if (dot <= 0) return undefined;
+  const runOwner = token.slice(0, dot), mac = token.slice(dot + 1);
+  if (!/^[a-f0-9-]{36}$/.test(runOwner) || !/^[a-f0-9]{64}$/.test(mac)) return undefined;
+  const expected = createHmac('sha256', rateSecret).update(`${runOwner}:${runId}`).digest();
+  const actual = Buffer.from(mac, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected) ? runOwner : undefined;
+}
 
 createServer(async (req, res) => {
   function reply(status: number, body: unknown) {
@@ -204,7 +218,11 @@ createServer(async (req, res) => {
       const targets = list.slice(0, 24);
       const checks: HealthCheck[] = [];
       for (let i = 0; i < targets.length; i += 8) {
-        const batch = await Promise.all(targets.slice(i, i + 8).map(probeAgent));
+        const batch = await Promise.all(targets.slice(i, i + 8).map(async listing => {
+          const start = Date.now();
+          try { return await probeAgent(listing.demo ? listing : await live(listing.name)); }
+          catch { return { name: listing.name, status: 'offline' as const, latencyMs: Date.now() - start, detail: 'Could not resolve current ENS records.' }; }
+        }));
         checks.push(...batch);
       }
       let localRuntime: unknown = null;
@@ -245,9 +263,13 @@ createServer(async (req, res) => {
       return reply(200, { ok: true });
     }
     if (path === '/api/ext/rate') {
-      if (!demo) return reply(409,{error:'Use your completed-job receipt to publish a Sepolia review.'});
-      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !await directory.rate(owner, body.id, body.verdict)) {
-        return reply(409, { error: 'Feedback not available for this job.' });
+      // A verdict on the requester's run is separate from the public Sepolia rating.
+      if (typeof body.id !== 'string' || !['accept', 'reject'].includes(body.verdict)) {
+        return reply(400, { error: 'Feedback not available for this job.' });
+      }
+      const runOwner = (typeof body.rateToken === 'string' && verifyRateToken(body.rateToken, body.id)) || owner;
+      if (!await directory.rate(runOwner, body.id, body.verdict)) {
+        return reply(409, { error: 'Feedback already recorded or job expired.' });
       }
       return reply(200, { ok: true });
     }
@@ -272,11 +294,15 @@ createServer(async (req, res) => {
       if (path === '/api/ext/route') {
         const enabled = list.filter(agent => agent.enabled);
         const candidates: Candidate[] = [];
+        const failures: string[] = [];
         for (let i = 0; i < enabled.length; i += 8) {
-          await Promise.allSettled(enabled.slice(i, i + 8).map(async listing => {
-            const maker = listing.demo ? listing : await live(listing.name);
+          await Promise.all(enabled.slice(i, i + 8).map(async listing => {
+            let maker;
+            try { maker = listing.demo ? listing : await live(listing.name); }
+            catch { failures.push(`${listing.name}: could not resolve current ENS records`); return; }
+            if (!offersSkill(maker, skill)) { failures.push(`${maker.name}: does not offer ${skill}`); return; }
             const bid = await requestQuote(maker, JSON.stringify({ maker: maker.name, ...JSON.parse(brief) }));
-            if (!bid || !offersSkill(maker, skill)) return;
+            if ('error' in bid) { failures.push(`${maker.name}: ${bid.error}`); return; }
             const expiry = Date.now() + 300000;
             candidates.push({ name: maker.name, endpoint: maker.endpoint, skill, accepted: listing.accepted,
               rejected: listing.rejected, ratingSource:listing.ratingSource, score: score(listing), quote: bid.quote,
@@ -285,7 +311,7 @@ createServer(async (req, res) => {
           }));
         }
         candidates.sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
-        if (!candidates.length) return reply(409, { error: `No eligible bids for ${skill} from ${enabled.length} enabled makers. Try again or change the brief.` });
+        if (!candidates.length) return reply(409, { error: `No eligible bids for ${skill} from ${enabled.length} enabled makers. ${failures.length ? failures.sort().slice(0, 3).join('; ') : 'Enable a maker in the dashboard.'}` });
         return reply(200, { ...candidates[0], candidates, invited: enabled.length });
       }
       const chosen = matches.find(agent => agent.name === body.name);
@@ -328,7 +354,7 @@ createServer(async (req, res) => {
         if (entry) void hederaAudit({ jobId: id, direction: 'cost', amountTinybars: output.inputCost.amount,
           counterparty: output.inputCost.supplier, txId: output.inputCost.txId });
       }
-      return reply(200, { ...output, id, reviewSecret:await reviews.issue(id,current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
+      return reply(200, { ...output, id, rateToken: issueRateToken(owner, id), reviewSecret:await reviews.issue(id,current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hederaChallenge, hederaQuote } from '../sponsors/hedera.js';
+import { hederaChallenge, hederaQuote, inspectHederaChallenge } from '../sponsors/hedera.js';
 import { taskAgent } from '../sponsors/ensv2.js';
 
 test('Hedera SDK quotes are bound to the ENS-published resource and recipient', async t => {
@@ -14,6 +14,8 @@ test('Hedera SDK quotes are bound to the ENS-published resource and recipient', 
   const header = await hederaChallenge(maker.endpoint, payTo, '9007199254740993');
   assert.match(hederaQuote(header, maker.endpoint, maker.payTo)!, /90071992\.54740993 HBAR.*0\.0\.1234/);
   assert.equal(hederaQuote(header, maker.endpoint, '0.0.999'), undefined);
+  assert.deepEqual(inspectHederaChallenge(header, maker.endpoint, '0.0.999'), {error:'payout mismatch (ENS: 0.0.999, maker: 0.0.1234)'});
+  assert.deepEqual(inspectHederaChallenge(header, maker.endpoint), {error:'payout mismatch (ENS: unset, maker: 0.0.1234)'});
   assert.equal(hederaQuote(header, 'https://elsewhere.example/notes', payTo), undefined);
   assert.equal(hederaQuote(header, maker.endpoint), undefined);
   const decoded = JSON.parse(Buffer.from(header, 'base64').toString());

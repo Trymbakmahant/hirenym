@@ -5,6 +5,7 @@
 import { AccountId, Client, Hbar, PrivateKey, TransferTransaction, createClientHederaSigner } from '@x402/hedera';
 import { ExactHederaScheme } from '@x402/hedera/exact/client';
 import { Buffer } from 'buffer/index.js';
+import { importKey, phraseKey } from './import-key.js';
 
 // The x402 signer uses global Buffer.from to base64-encode signed transaction bytes.
 globalThis.Buffer ??= Buffer as typeof globalThis.Buffer;
@@ -16,7 +17,16 @@ const accountFormat = /^0\.0\.[1-9]\d{0,18}$/;
 type Vault = { cipher: string; iv: string; salt: string };
 type Policy = { maxPerPaymentTinybars: string; maxPerDayTinybars: string };
 type Spend = { t: number; amount: string };
-export type TaskEntry = { id: string; t: number; agent: string; skill: string; amount: string; reviewUrl?:string };
+export type TaskEntry = {
+  id: string;
+  t: number;
+  agent: string;
+  skill: string;
+  amount: string;
+  txId?: string;
+  verdict?: 'accept' | 'reject';
+  reviewUrl?: string;
+};
 
 type WalletStore = {
   walletVault?: Vault; walletAccount?: string; walletPass?: { hash: string; salt: string };
@@ -64,29 +74,29 @@ export async function walletStatus() {
   };
 }
 
-export async function walletSetup(accountId: string, privateKeyDer: string, passcode: string) {
+async function resolveImport(accountId: string, input: string, phrase: boolean) {
   if (accountId && !accountFormat.test(accountId)) throw Error('Account id must look like 0.0.12345.');
-  let key: PrivateKey;
-  try { key = PrivateKey.fromStringDer(privateKeyDer.trim()); } catch { throw Error('That private key is not valid DER hex.'); }
   if (!accountId) {
+    const key = phrase ? await phraseKey(input) : importKey(input);
     let alias: string;
     try { alias = key.publicKey.toEvmAddress(); } catch { throw Error('Enter the numeric account ID for an Ed25519 key.'); }
-    return saveWallet(key, passcode, { walletAlias: `0x${alias.replace(/^0x/,'')}` });
+    return {key, identity:{ walletAlias: `0x${alias.replace(/^0x/,'')}` }};
   }
   const res = await fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${accountId}`, {signal:AbortSignal.timeout(8000)});
   if (!res.ok) throw Error('Could not verify that account on the testnet mirror node.');
   const record = await res.json();
-  if (String(record.key?.key).toLowerCase() !== key.publicKey.toStringRaw().toLowerCase()) {
-    let matches = false;
-    try { matches = !record.key?.key && record.evm_address?.toLowerCase() === `0x${key.publicKey.toEvmAddress().replace(/^0x/,'')}`.toLowerCase(); } catch { /* Ed25519 has no EVM alias. */ }
-    if (!matches) throw Error('The key does not match this single-key testnet account.');
-  }
-  return saveWallet(key, passcode, { walletAccount: accountId });
+  if (!record || record.account !== accountId) throw Error('The mirror node did not confirm this account ID.');
+  const key = phrase ? await phraseKey(input, record) : importKey(input, record);
+  return {key, identity:{ walletAccount: accountId }};
 }
 
-export async function walletCreate(passcode: string) {
-  const key = await PrivateKey.generateECDSAAsync();
-  return saveWallet(key, passcode, { walletAlias: `0x${key.publicKey.toEvmAddress().replace(/^0x/, '')}` });
+export async function previewImport(accountId: string, input: string, phrase: boolean) {
+  return (await resolveImport(accountId,input,phrase)).identity;
+}
+
+export async function walletSetup(accountId: string, input: string, passcode: string, phrase: boolean) {
+  const {key,identity} = await resolveImport(accountId,input,phrase);
+  return saveWallet(key, passcode, identity);
 }
 
 async function saveWallet(key: PrivateKey, passcode: string, identity: { walletAccount?: string; walletAlias?: string }) {
@@ -229,4 +239,16 @@ export async function rememberTask(identity: string, entry: TaskEntry) {
   const tasks = s.walletTasks ?? [];
   if (tasks.some(t => t.id === entry.id)) return;
   await chrome.storage.local.set({ walletTasks: [entry, ...tasks] });
+}
+
+export async function markTaskVerdict(id: string, verdict: 'accept' | 'reject') {
+  const s = await store();
+  if (!s.walletVault || !s.walletTasks?.length) return;
+  let changed = false;
+  const walletTasks = s.walletTasks.map(task => {
+    if (task.id !== id || task.verdict === verdict) return task;
+    changed = true;
+    return { ...task, verdict };
+  });
+  if (changed) await chrome.storage.local.set({ walletTasks });
 }

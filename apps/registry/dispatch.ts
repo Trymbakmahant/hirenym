@@ -5,7 +5,7 @@ import ipaddr from 'ipaddr.js';
 import type { Agent, HealthCheck, TaskResult } from '../../packages/contracts/tasks.js';
 import { legacyFills, validateFills, type PageContext } from '../../packages/contracts/page.js';
 import { parseImageArtifact, type ImageBrief } from '../../packages/contracts/image.js';
-import { hederaQuote, hederaRequirementsFromChallenge } from '../../sponsors/hedera.js';
+import { hederaPriceDisplay, inspectHederaChallenge } from '../../sponsors/hedera.js';
 import { encodePaymentSignatureHeader, decodePaymentResponseHeader } from '@x402/core/http';
 
 export function publicIP(address: string) {
@@ -28,13 +28,14 @@ function localAgentEndpoint(agent: Agent) {
 function allowedDemo(agent: Agent) {
   return agent.endpoint === 'http://127.0.0.1:4174/task' || localAgentEndpoint(agent);
 }
-export type Quote = { quote: string; requirements?: ReturnType<typeof hederaRequirementsFromChallenge> };
-export async function requestQuote(agent: Agent, brief: string): Promise<Quote | undefined> {
+export type Quote = { quote: string; requirements?: ReturnType<typeof inspectHederaChallenge>['requirements'] };
+type Bid = Quote | { error: string };
+export async function requestQuote(agent: Agent, brief: string): Promise<Bid> {
   try {
     const url = new URL(agent.endpoint);
-    if (agent.demo && !allowedDemo(agent)) return;
+    if (agent.demo && !allowedDemo(agent)) return { error: 'unknown local maker' };
     const target = agent.demo ? { hostname: url.hostname, port: url.port } : await destination(agent.endpoint);
-    return await new Promise<Quote | undefined>((resolve, reject) => {
+    return await new Promise<Bid>((resolve, reject) => {
       const req = (agent.demo ? loopbackRequest : request)({ ...target, path: `${url.pathname.replace(/\/$/, '')}/quote`,
         method: 'POST', agent: false, signal: AbortSignal.timeout(4000),
         headers: { Host: url.host, 'Content-Type': 'application/json' } }, res => {
@@ -43,38 +44,37 @@ export async function requestQuote(agent: Agent, brief: string): Promise<Quote |
         // Demo agents are operator-run templates and skip the handshake.
         if (!agent.demo) {
           const declared = res.headers['hirepros-agent-name'];
-          if (declared !== agent.name) { res.destroy(); resolve(undefined); return; }
+          if (declared !== agent.name) { res.destroy(); resolve({ error: 'maker did not confirm its ENS identity' }); return; }
         }
         // A free bid must be explicit. A generic HTTP 200 is not a price. A paid x402
         // bid carries the validated payment requirements for the buyer's wallet.
         if (res.statusCode === 402) {
           const challenge = res.headers['payment-required'];
-          const quote = hederaQuote(challenge, agent.endpoint, agent.payTo);
-          const requirements = quote ? hederaRequirementsFromChallenge(challenge, agent.endpoint, agent.payTo) : undefined;
+          const { requirements, error } = inspectHederaChallenge(challenge, agent.endpoint, agent.payTo);
           res.destroy();
-          resolve(quote && requirements ? { quote, requirements } : undefined);
+          resolve(requirements ? { quote: hederaPriceDisplay(requirements.amount, requirements.payTo), requirements } : { error });
           return;
         }
         const price = res.statusCode === 200 && res.headers['hirepros-price'] === '0' ? 'Free / request' : undefined;
         res.destroy();
-        resolve(price ? { quote: price } : undefined);
+        resolve(price ? { quote: price } : { error: `no acceptable quote (HTTP ${res.statusCode})` });
       });
       req.on('error', reject);
       req.end(brief);
     });
-  } catch { return undefined; }
+  } catch { return { error: 'maker unreachable or quote timed out' }; }
 }
 export async function probeAgent(agent: Agent): Promise<HealthCheck> {
   const started = Date.now();
   const bid = await requestQuote(agent, JSON.stringify({ maker: agent.name, task: 'Health check', skill: agent.skill, fieldCount: 0 }));
   const latencyMs = Date.now() - started;
-  if (!bid) {
+  if ('error' in bid) {
     return {
       name: agent.name,
       status: 'offline',
       latencyMs,
       ...(agent.payTo ? { payTo: agent.payTo } : {}),
-      detail: 'Unreachable or did not return a valid quote.',
+      detail: bid.error,
     };
   }
   const x402 = bid.quote !== 'Free / request';
