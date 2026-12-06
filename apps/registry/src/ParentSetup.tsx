@@ -93,6 +93,7 @@ export function ParentSetup() {
         tokenId: state.tokenId.toString(), owner: address,
       });
       patch(4, { done: true });
+      window.dispatchEvent(new Event('hirepros:parent-configured'));
       setFinished(`${clean}.eth is ready — mint agent subnames below.`);
     } catch (e) {
       setError(e instanceof Error ? e.message.slice(0, 300) : String(e));

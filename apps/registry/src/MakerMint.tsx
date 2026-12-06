@@ -43,7 +43,10 @@ export function MakerMint({ onRegistered }: { onRegistered?: () => void }) {
   const [registeredName, setRegisteredName] = useState('');
 
   useEffect(() => {
-    void api<ParentConfig>('parent-config', undefined, 'GET').then(setParent).catch(() => setParent({ name: null }));
+    const load = () => void api<ParentConfig>('parent-config', undefined, 'GET').then(setParent).catch(() => setParent({ name: null }));
+    load();
+    window.addEventListener('hirepros:parent-configured', load);
+    return () => window.removeEventListener('hirepros:parent-configured', load);
   }, []);
 
   const wrongChain = isConnected && chain?.id !== 11155111;
