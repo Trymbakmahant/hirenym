@@ -2,7 +2,10 @@ import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url));
-const registry = process.env.HIREPROS_REGISTRY_ORIGIN || 'http://127.0.0.1:4173';
+// The distributed extension defaults to the hosted registry: its SQLite directory is
+// the shared source of truth for listed agents. Local development overrides this with
+// HIREPROS_REGISTRY_ORIGIN=http://127.0.0.1:4173 at build time or in the popup settings.
+const registry = process.env.HIREPROS_REGISTRY_ORIGIN || 'https://hirenym.onrender.com';
 if (registry !== 'http://127.0.0.1:4173' && (new URL(registry).origin !== registry || !registry.startsWith('https://'))) {
   throw Error('HIREPROS_REGISTRY_ORIGIN must be a public HTTPS origin without a trailing slash.');
 }
