@@ -73,8 +73,48 @@ try {
   // The corner bot is opt-in: hidden until the popup's Pin assistant button setting is enabled.
   assert.equal(await evaluate(maker, `${field('[data-bot]')}.getBoundingClientRect().width`), 0);
   const popup = await page(`chrome-extension://${id}/index.html`);
-  await wait(popup, `document.querySelector('button')`);
-  await evaluate(popup, `chrome.storage.sync.set({ pinLauncher: true })`);
+  const popupClick = text => evaluate(popup, `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
+  await wait(popup, `document.body.innerText.includes('Create new wallet')`);
+  await popupClick('Create new wallet');
+  await evaluate(popup, `for (const el of document.querySelectorAll('input[type=password]')) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'temporary-test-vault');
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  }`);
+  await popupClick('Create encrypted wallet');
+  await wait(popup, `document.body.innerText.includes('Task activity')`);
+  await popupClick('↙ Receive');
+  assert.match(await evaluate(popup, `document.querySelector('code').textContent`), /^0x[a-fA-F0-9]{40}$/);
+  await popupClick('Back to wallet');
+  await popupClick('Lock');
+  await wait(popup, `document.body.innerText.includes('Welcome back')`);
+  const checks = await evaluate(popup, `(async()=>{
+    const op=(op,passcode)=>chrome.runtime.sendMessage({kind:'wallet',op,passcode});
+    const bad=await op('export','wrong-passcode'), locked=await op('status');
+    const ok=await op('unlock','temporary-test-vault');
+    const {data:key}=await op('export','temporary-test-vault');
+    const alias=ok.data.alias;
+    await op('forget');
+    const restored=await chrome.runtime.sendMessage({kind:'wallet',op:'setup',privateKey:key,accountId:'',passcode:'restored-test-vault'});
+    return !!bad.error && !locked.data.unlocked && !!alias && restored.data?.alias===alias;
+  })()`);
+  assert.equal(checks,true,'locked export, recovery and wallet identity');
+  if (process.argv.includes('--passkey')) {
+    await call('WebAuthn.enable',{},popup);
+    await call('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',
+      transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,hasPrf:true}},popup);
+    await wait(popup, `document.body.innerText.includes('Wallet settings')`);
+    await popupClick('Wallet settings');
+    await evaluate(popup, `const el=document.querySelector('input[type=password]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'restored-test-vault');el.dispatchEvent(new Event('input',{bubbles:true}));`);
+    await popupClick('Enable device passkey');
+    await wait(popup, `document.body.innerText.includes('Passkey enabled.')`);
+    await popupClick('Back to wallet');await popupClick('Lock');
+    await wait(popup, `document.body.innerText.includes('Unlock with passkey')`);
+    await popupClick('Unlock with passkey');
+    await wait(popup, `document.body.innerText.includes('Task activity')`);
+    console.log('Passkey enrollment and vault unlock passed with a virtual authenticator.');
+  }
+  await evaluate(popup, `chrome.storage.sync.set({ pinLauncher: true, registryOrigin:'http://127.0.0.1:4173' })`);
+  console.log('Created, locked and restored a temporary testnet identity; no transfers submitted.');
   await wait(maker, `${field('[data-bot]')}.getBoundingClientRect().width === 52`);
   console.log('Bot hidden by default; pin setting reveals it live.');
   await evaluate(maker, `${field('[data-bot]')}.click()`);
@@ -88,7 +128,6 @@ try {
   const commands = await evaluate(popup, 'chrome.commands.getAll()');
   assert.ok(commands.some(command => command.name === 'open-hirenym'));
   console.log('Registered shortcut:', commands.find(command => command.name === 'open-hirenym').shortcut || '(unassigned)');
-  assert.ok(await evaluate(popup, `!!document.querySelector('.pin input[type=checkbox]')`));
   await call('Target.activateTarget', { targetId: targets.get(maker) });
   // The popup and the keyboard command use the same background openPanel function.
   assert.deepEqual(await evaluate(popup, `chrome.runtime.sendMessage({kind:'open-panel'})`), { ok: true });
@@ -371,6 +410,8 @@ try {
   await evaluate(popup, `chrome.runtime.sendMessage({kind:'open-panel'})`);
   await wait(dashboard, `!${field('.wrap')}.hidden`);
   console.log('Dashboard panel activation passed.');
+  const walletState = await evaluate(popup, `chrome.runtime.sendMessage({kind:'wallet',op:'status'})`);
+  assert.ok(walletState.data.tasks.length > 0, 'recorded local completed-task history');
 } finally {
   socket?.close();
   browser.kill();

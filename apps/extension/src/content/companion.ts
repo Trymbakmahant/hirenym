@@ -1,5 +1,6 @@
 import { toggle } from '@ui-sdk/core/toggle';
 import { activity } from '../../../registry/activity.js';
+import theme from '../theme.css?inline';
 
 const messages = {
   ask: 'What can I help you do?',
@@ -24,7 +25,7 @@ export const companionMarkup = `
   </button>`;
 
 export const companionCss = `
-  :host{--ink:#243f34;--paper:#fbfbef;--line:#a9b99d;--lime:#d9f26b}
+  ${theme}
   *,*::before,*::after{box-sizing:border-box}
   .bot{position:fixed;right:14px;bottom:14px;width:52px;height:52px;padding:2px;
     border:2px solid var(--ink);border-radius:19px 19px 10px 19px;
@@ -36,13 +37,31 @@ export const companionCss = `
   .bot[data-step="result"] .signal{background:#4786b7}
   .bot[aria-expanded="false"]:not([data-step="ask"])::after{content:attr(data-caption);position:absolute;right:57px;bottom:6px;
     padding:5px 9px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);white-space:nowrap;font:13px Georgia,serif}
-  .wrap{right:14px;bottom:80px;width:min(296px,calc(100vw - 28px));max-height:min(60vh,500px);
+  .wrap{right:14px;bottom:80px;width:min(312px,calc(100vw - 28px));max-height:min(62vh,520px);
     background:linear-gradient(115deg,#fffff5,#f3f5e7);border:1px solid var(--line);border-radius:17px 17px 5px 17px;color:var(--ink)}
-  .wrap[data-wide="true"]{width:min(540px,calc(100vw - 28px));max-height:calc(100dvh - 96px)}
-  .hd{position:sticky;top:0;z-index:1;background:var(--paper);gap:6px}
+  .wrap[data-wide="true"]{width:min(840px,calc(100vw - 28px));height:min(660px,calc(100dvh - 56px));max-height:calc(100dvh - 56px);display:flex;flex-direction:column;overflow:hidden}
+  .hd{position:sticky;top:0;z-index:2;background:var(--ink);color:var(--paper);gap:6px;flex-shrink:0}
+  .brand::before{content:'H';display:inline-grid;place-items:center;width:22px;height:22px;margin-right:7px;border-radius:7px 7px 3px;background:var(--lime);color:var(--ink);font:italic bold 16px Georgia}
   .brand{flex:1;font:700 11px/1.2 Menlo,Consolas,monospace;letter-spacing:.08em}
-  .hd button{padding:5px;font:600 12px Georgia,serif}
-  .step{display:flex;align-items:center;gap:6px;font:bold 18px/1.2 Georgia,serif;margin:0 0 10px}
+  .hd button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;font:700 13px/1 Menlo,Consolas,monospace}
+  .hd button:hover{background:#ffffff1a}
+  .hd button svg{display:block;width:15px;height:15px}
+  .pane-side{display:flex;flex-direction:column;gap:10px}
+  [data-compose]{display:flex;flex-direction:column;gap:10px}
+  [data-compose] .row{margin-top:2px}
+  .help-box{background:#eef5dc;border:1px solid #9db3a4;border-radius:8px;padding:9px 11px;margin:0;font:11.5px/1.45 Menlo,Consolas,monospace;color:#1c352c}
+  .help-box p{margin:0 0 5px}.help-box p:last-child{margin-bottom:0}
+  .resp-head,.pane-empty{display:none}
+  .wrap[data-wide="true"] .bd{display:grid;grid-template-columns:270px minmax(0,1fr);gap:14px;flex:1;min-height:0;overflow:hidden}
+  .wrap[data-wide="true"] .pane-side{overflow-y:auto;padding-right:4px;min-height:0}
+  .wrap[data-wide="true"] .pane-main{display:flex;flex-direction:column;min-height:0;background:#fff;border:1px solid #d8dfd2;border-radius:10px;padding:14px}
+  .wrap[data-wide="true"] .resp-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid #e6ebe0;font:700 10.5px/1 Menlo,Consolas,monospace;letter-spacing:.08em;color:#4c6659;flex-shrink:0}
+  .wrap[data-wide="true"] [data-tool="fill_form"]{flex:1;display:flex;flex-direction:column;min-height:0;margin-top:0;padding-top:0;border-top:0}
+  .wrap[data-wide="true"] .res{flex:1;max-height:none;min-height:0;overflow:auto;border:0;padding:0;background:transparent;font-size:14px;line-height:1.6}
+  .wrap[data-wide="true"] [data-res][hidden] + .pane-empty{display:grid;place-items:center;flex:1;color:#688073;font:12px/1.5 Menlo,Consolas,monospace;text-align:center;padding:24px}
+  .wrap[data-wide="true"] .pane-main [data-actions]{flex-shrink:0;margin-top:10px;padding-top:10px;border-top:1px solid #e6ebe0}
+  @media(max-width:640px){.wrap[data-wide="true"]{height:calc(100dvh - 48px)}.wrap[data-wide="true"] .bd{grid-template-columns:1fr;overflow-y:auto}.wrap[data-wide="true"] .pane-side{overflow-y:visible}}
+  .step{display:flex;align-items:center;gap:6px;font:bold 18px/1.2 Georgia,serif;margin:0}
   .pixel-grid{display:none;grid-template-columns:repeat(3,3px);gap:2px}
   .pixel-grid i{width:3px;height:3px;background:#597246}
   .wrap:is([data-step="finding"],[data-step="working"]) .pixel-grid{display:inline-grid}
@@ -55,7 +74,7 @@ export const companionCss = `
   .wrap:not([data-wide="true"]):not([data-image-result="true"]) [data-tool="upload_thumbnail"],
   .wrap:not([data-wide="true"]):not([data-step="result"]) [data-tool="upload_thumbnail"],
   .wrap:not([data-wide="true"])[data-step="result"] [data-apply]:disabled{display:none}
-  .bd textarea{min-height:44px}
+  .bd textarea{min-height:76px;resize:vertical}
   .wrap:not([data-wide="true"]) [data-context]:not([data-notes]){display:none}
   .wrap:not([data-wide="true"]):not([data-step="choose"]) [data-context]{display:none}
   .err:empty,.meta:empty{display:none}
@@ -63,15 +82,21 @@ export const companionCss = `
   @media(max-height:500px){.wrap{max-height:calc(100dvh - 95px)}}
   `;
 
+const expandIcon = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5H13.5V6.5M13.5 2.5L9 7M6.5 13.5H2.5V9.5M2.5 13.5L7 9"/></svg>`;
+const compactIcon = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 6.5H9.5V2.5M9.5 6.5L14 2M2.5 9.5H6.5V13.5M6.5 9.5L2 14"/></svg>`;
+
 export function installCompanion(root: ShadowRoot, panel: HTMLElement) {
   const bot = root.querySelector<HTMLButtonElement>('[data-bot]')!;
   const size = root.querySelector<HTMLButtonElement>('[data-size]')!;
   const line = root.querySelector<HTMLElement>('[data-step-text]')!;
   activity(root.querySelector<HTMLElement>('.step')!);
+  size.innerHTML = expandIcon;
   const mode = toggle({ id: 'hp-wide', onPressedChange(wide) {
     panel.dataset.wide = String(wide);
-    size.textContent = wide ? 'Compact' : 'Expand';
+    size.innerHTML = wide ? compactIcon : expandIcon;
     size.setAttribute('aria-pressed', String(wide));
+    size.setAttribute('aria-label', wide ? 'Compact workspace' : 'Expanded workspace');
+    size.title = wide ? 'Compact view' : 'Expand view';
   } });
   size.onclick = () => mode.api.toggle();
   return (step: Step) => {

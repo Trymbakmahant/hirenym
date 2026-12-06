@@ -1,4 +1,13 @@
-import { walletBalance, walletForget, walletLock, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
+import { rememberTask, walletBalance, walletCreate, walletExport, walletForget, walletLock, walletSend, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
+
+void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+let queue = Promise.resolve();
+function ordered<T>(fn: () => Promise<T>) {
+  const next = queue.then(fn);
+  queue = next.then(() => {}, () => {});
+  return next;
+}
+let pending: { id: string; tab: number; origin: string; agent: string; requirements: Parameters<typeof walletSign>[0] & {payTo?: string}; expires: number; signature?: unknown } | undefined;
 
 async function openPanel(tab?: chrome.tabs.Tab) {
   const [target] = tab ? [tab] : await chrome.tabs.query({ active: true, currentWindow: true });
@@ -28,6 +37,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   // Only these fixed operations are exposed; page callers cannot choose a fetch URL.
   if (msg.kind === 'agent-api' && sender.tab && ['route', 'run', 'rate'].includes(msg.path)) {
     void (async () => {
+      const wallet = await walletStatus();
+      if (!wallet.configured || !wallet.unlocked) throw Error('Create, import or unlock your wallet in the HirePros popup first.');
+      const identity = wallet.alias || wallet.accountId!;
       // The registry origin is operator-configurable for the hosted judge deployment;
       // it must stay an http(s) origin the manifest is allowed to reach.
       const { registryOrigin } = await chrome.storage.sync.get({ registryOrigin: __REGISTRY_ORIGIN__ });
@@ -39,6 +51,11 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       });
       const data = await res.json();
       if (!res.ok) throw Error(data.error || 'Agent request failed.');
+      if (msg.path === 'run' && typeof data.id === 'string') {
+        const settled = data.payment ? data.payment.amount ?? msg.body.payment?.accepted?.amount : '0';
+        await ordered(() => rememberTask(identity, { id: data.id, t: Date.now(), agent: String(data.name).slice(0,255),
+          skill: String(data.skill).slice(0,40), amount: /^\d{1,19}$/.test(String(settled)) ? String(settled) : '0' }));
+      }
       respond({ data });
     })().catch(error => respond({ error: error instanceof TypeError
       ? 'Cannot reach HirePros. Start npm run demo and npm run maker, then try again.' : message(error) }));
@@ -50,19 +67,47 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   // Wallet operations run only here in the worker: keys never enter a content script.
   if (msg.kind === 'wallet') {
-    void (async () => {
+    void ordered(async () => {
+      const popup = sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('index.html');
+      if (pending && pending.expires <= Date.now()) pending = undefined;
+      if (!popup && !(sender.tab && ['sign','collect'].includes(msg.op))) throw Error('Use the HirePros wallet popup.');
       switch (msg.op) {
-        case 'status': return respond({ data: await walletStatus() });
+        case 'status': return respond({ data: { ...await walletStatus(), pending: pending && !pending.signature ? {
+          id: pending.id, origin: pending.origin, agent: pending.agent, amount: pending.requirements.amount, payTo: pending.requirements.payTo } : undefined } });
+        case 'create': return respond({ data: await walletCreate(String(msg.passcode || '')) });
+        case 'export': return respond({ data: await walletExport(String(msg.passcode || '')) });
+        case 'send': return respond({ data: await walletSend(String(msg.recipient), String(msg.amount), String(msg.passcode || '')) });
         case 'balance': return respond({ data: await walletBalance() });
         case 'setup': return respond({ data: await walletSetup(String(msg.accountId ?? ''), String(msg.privateKey ?? ''), String(msg.passcode ?? '')) });
         case 'unlock': return respond({ data: await walletUnlock(String(msg.passcode ?? '')) });
-        case 'lock': return respond({ data: await walletLock() });
-        case 'forget': return respond({ data: await walletForget() });
+        case 'lock': pending = undefined; return respond({ data: await walletLock() });
+        case 'forget': pending = undefined; return respond({ data: await walletForget() });
         case 'policy': return respond({ data: await walletSetPolicy({ maxPerPaymentTinybars: String(msg.maxPerPaymentTinybars ?? '0'), maxPerDayTinybars: String(msg.maxPerDayTinybars ?? '0') }) });
-        case 'sign': return respond({ data: await walletSign(msg.requirements ?? {}, typeof msg.passcode === 'string' && msg.passcode ? msg.passcode : undefined) });
+        case 'sign': {
+          if (!sender.tab?.id || msg.passcode) throw Error('Wallet passcodes belong in the extension popup.');
+          const r = msg.requirements;
+          if (r?.network !== 'hedera:testnet' || r.asset !== '0.0.0' || r.scheme !== 'exact' || !/^[1-9]\d{0,18}$/.test(r.amount) ||
+              !/^0\.0\.[1-9]\d{0,18}$/.test(r.payTo) || !/^0\.0\.[1-9]\d{0,18}$/.test(r.extra?.feePayer) ||
+              Object.keys(r.extra).some(k=>k!=='feePayer') || !Number.isSafeInteger(r.maxTimeoutSeconds) ||
+              r.maxTimeoutSeconds < 1 || r.maxTimeoutSeconds > 120) throw Error('Unsupported testnet HBAR request.');
+          if (pending) throw Error('Finish the previous payment request first.');
+          pending = { id: crypto.randomUUID(), tab: sender.tab.id, origin: sender.origin || '', agent: String(msg.agent).slice(0,255),
+            requirements: msg.requirements, expires: Date.now() + 120000 };
+          return respond({ pending: pending.id });
+        }
+        case 'approve':
+          if (!pending || pending.id !== msg.id || pending.signature) throw Error('Request expired.');
+          pending.signature = await walletSign(pending.requirements, msg.passcode ? String(msg.passcode) : undefined);
+          return respond({ data: true });
+        case 'reject': pending = undefined; return respond({ data: true });
+        case 'collect': {
+          if (!pending || pending.id !== msg.id || pending.tab !== sender.tab?.id || pending.origin !== sender.origin) throw Error('Payment cancelled or expired.');
+          if (!pending.signature) return respond({ waiting: true });
+          const signature = pending.signature; pending = undefined; return respond({ data: signature });
+        }
         default: return respond({ error: 'Unknown wallet operation.' });
       }
-    })().catch(error => respond({ error: message(error), code: error instanceof Error && (error as { code?: string }).code === 'passcode' ? 'passcode' : undefined }));
+    }).catch(error => respond({ error: message(error) }));
     return true;
   }
   respond({ error: 'Unknown message.' });

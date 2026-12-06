@@ -47,8 +47,18 @@ const defaults: Record<Skill, string> = {
     </style>
     ${companionMarkup}
     <div class="wrap" id="hp-panel" role="region" aria-label="HirePros assistant" hidden>
-      <div class="hd"><span class="brand">HIREPROS / FIELD BOT</span><button data-size aria-label="Expanded workspace" aria-pressed="false">Expand</button><button data-x aria-label="Close HirePros">×</button></div>
+      <div class="hd">
+        <span class="brand">HIREPROS / FIELD BOT</span>
+        <button type="button" data-help aria-label="Privacy and sharing info" aria-expanded="false" title="Privacy &amp; how data is shared">?</button>
+        <button type="button" data-size aria-label="Expanded workspace" aria-pressed="false" title="Expand view"></button>
+        <button type="button" data-x aria-label="Close HirePros" title="Close">×</button>
+      </div>
       <div class="bd">
+        <div class="pane-side">
+        <div class="help-box" data-help-box hidden>
+          <p>All enabled makers see the brief and task settings. Only your chosen maker receives page details or attachment contents on Run.</p>
+          <p>Documents accept Markdown or text-based PDF up to 2 MiB (12,000 chars); bidders see only format and size. Existing field values stay on this page.</p>
+        </div>
         <div class="step"><span data-step-text role="status"></span></div>
         <div class="meta" data-context></div>
         <div data-compose>
@@ -57,33 +67,20 @@ const defaults: Record<Skill, string> = {
         <fieldset data-form-doc hidden><legend>Source document (optional)</legend>
           <input type="file" data-document aria-label="Form source document" accept=".md,.markdown,.pdf">
           <button type="button" class="alt" data-remove-doc>Remove file</button>
-          <p class="meta">Markdown or text-based PDF, up to 2 MiB and 12,000 characters. Bidders see only the format and size. Run shares the extracted text with the selected maker.</p>
         </fieldset>
         <fieldset data-image-brief hidden><legend>Image brief</legend>
           <label>Reference (optional)<input data-reference type="file" accept="image/png,image/jpeg,image/webp"></label>
           <label>Aspect ratio<select data-ratio><option>16:9</option><option>1:1</option><option>9:16</option></select></label>
           <label>Requested changes<textarea data-changes maxlength="800" placeholder="e.g. crop to portrait and brighten the reference"></textarea></label>
         </fieldset>
-        <p class="meta">All enabled makers see the brief and task settings. Only your chosen maker receives page details or attachment contents on Run.</p>
         <div class="row"><button data-route>Request agent quotes</button><button class="alt full-only" data-scan>Scan page</button></div>
         </div>
         <fieldset data-offers hidden><legend>Ranked agents · price per request</legend><div data-list></div></fieldset>
         <fieldset data-payment hidden><legend>Approve testnet payment</legend>
           <div class="meta" data-pay-info></div>
-          <input data-pay-pass type="password" placeholder="Wallet passcode" autocomplete="off" aria-label="Wallet passcode">
-          <div class="row"><button data-pay-confirm>Pay and run</button><button class="alt" data-pay-cancel>Cancel</button></div>
           <div class="err" data-pay-err role="status"></div>
         </fieldset>
-        <div class="meta" data-paid></div>
         <div class="meta" data-meta></div>
-        <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div></section>
-        <div class="err" data-err role="status"></div>
-        <div class="row" data-actions hidden>
-          <button data-run disabled>Run task</button><button data-apply disabled>Apply to page</button>
-          <button data-accept class="alt" disabled>Accept</button><button data-reject class="alt" disabled>Reject</button>
-          <button data-copy class="alt" disabled>Copy</button>
-          <button data-back class="alt">Edit task</button>
-        </div>
         <details class="tool full-only" data-tool="preview_description">
           <summary>Preview description</summary>
           <p>Read and copy the agent’s description without changing the page.</p>
@@ -100,6 +97,18 @@ const defaults: Record<Skill, string> = {
           <div class="row"><button data-thumbnail-apply disabled>Upload thumbnail</button><button data-thumbnail-download class="alt" disabled>Save image</button><button class="alt" data-thumbnail-scan>Scan uploads</button></div>
           <div data-thumbnail-status role="status"></div>
         </details>
+        </div>
+        <div class="pane-main">
+          <div class="resp-head"><span>AGENT RESPONSE</span><span class="meta" data-paid></span></div>
+          <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div><div class="pane-empty">Run an agent to inspect its response here.</div></section>
+          <div class="err" data-err role="status"></div>
+          <div class="row" data-actions hidden>
+            <button data-run disabled>Run task</button><button data-apply disabled>Apply to page</button>
+            <button data-accept class="alt" disabled>Accept</button><button data-reject class="alt" disabled>Reject</button>
+            <button data-copy class="alt" disabled>Copy</button>
+            <button data-back class="alt">Edit task</button>
+          </div>
+        </div>
       </div>
     </div>`;
   document.documentElement.appendChild(host);
@@ -107,6 +116,12 @@ const defaults: Record<Skill, string> = {
   const taskEl = q<HTMLTextAreaElement>('[data-task]'), skillEl = q<HTMLSelectElement>('[data-skill]');
   const metaEl = q('[data-meta]'), resEl = q('[data-res]'), wrapEl = q('.wrap');
   const paintStep = installCompanion(shadow, wrapEl);
+  const helpBtn = q<HTMLButtonElement>('[data-help]'), helpBox = q('[data-help-box]');
+  helpBtn.onclick = () => {
+    const open = helpBox.hidden;
+    helpBox.hidden = !open;
+    helpBtn.setAttribute('aria-expanded', String(open));
+  };
   const launcher = q<HTMLButtonElement>('[data-bot]');
   // The corner bot is opt-in: by default the assistant opens only via the shortcut or toolbar action.
   const pinLauncher = (pinned: boolean) => { launcher.hidden = !pinned; };
@@ -272,7 +287,7 @@ const defaults: Record<Skill, string> = {
     snapshot = browserTools.fillForm.inspect();
     scanUploads();
     const fields = snapshot.page.fields;
-    q('[data-context]').textContent = `${snapshot.page.title}\n${fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found. You can still generate notes or an image.'}\nPage labels and format are shared for this task. Existing field values stay here.`;
+    q('[data-context]').textContent = `${snapshot.page.title}\n${fields.length ? `Detected: ${fields.map(field => field.label).join(', ')}` : 'No supported editable fields found.'}`;
   }
   async function post<T>(path: string, body: unknown): Promise<T> {
     const response = await chrome.runtime.sendMessage({ kind: 'agent-api', path, body });
@@ -284,32 +299,21 @@ const defaults: Record<Skill, string> = {
     return `${n / 100000000n}${fraction ? '.' + fraction : ''}`;
   };
   const paymentBox = q<HTMLFieldSetElement>('[data-payment]');
-  function hidePayment() { paymentBox.hidden = true; q<HTMLInputElement>('[data-pay-pass]').value = ''; q('[data-pay-err]').textContent = ''; }
-  // Ask the worker wallet to sign. Silent when the spending policy allows; otherwise
-  // the passcode panel collects approval. Either way the key never enters this script.
+  function hidePayment() { paymentBox.hidden = true; }
   async function signPayment(requirements: Candidate['paymentRequirements'], agentName: string): Promise<unknown> {
-    const attempt = (passcode?: string) => chrome.runtime.sendMessage({ kind: 'wallet', op: 'sign', requirements, passcode });
-    const first = await attempt().catch(() => ({ error: 'Extension worker unavailable. Reload the extension.' }));
+    const first = await chrome.runtime.sendMessage({ kind: 'wallet', op: 'sign', requirements, agent: agentName });
     if (first?.data) return first.data;
-    if (first?.code !== 'passcode') throw Error(first?.error || 'Payment signing failed.');
-    return await new Promise((resolve, reject) => {
-      paymentBox.hidden = false;
-      q('[data-pay-info]').textContent =
-        `${agentName} charges ${hbarAmount(String(requirements?.amount ?? '0'))} HBAR on hedera:testnet\nRecipient: ${String(requirements?.payTo ?? '')}\nThis payment is above your auto-approve threshold, or the wallet session is locked.`;
-      q('[data-pay-err]').textContent = '';
-      const cleanup = () => { confirmBtn.onclick = null; cancelBtn.onclick = null; hidePayment(); };
-      const confirmBtn = q<HTMLButtonElement>('[data-pay-confirm]');
-      const cancelBtn = q<HTMLButtonElement>('[data-pay-cancel]');
-      confirmBtn.onclick = async () => {
-        confirmBtn.disabled = true; q('[data-pay-err]').textContent = '';
-        try {
-          const res = await attempt(q<HTMLInputElement>('[data-pay-pass]').value).catch(() => ({ error: 'Extension worker unavailable.' }));
-          if (res?.data) { cleanup(); resolve(res.data); return; }
-          q('[data-pay-err]').textContent = res?.error || 'Signing failed.';
-        } finally { confirmBtn.disabled = false; }
-      };
-      cancelBtn.onclick = () => { cleanup(); reject(Error('Payment cancelled. Nothing was paid and no task ran.')); };
-    });
+    if (!first?.pending) throw Error(first?.error || 'Payment signing failed.');
+    paymentBox.hidden = false;
+    q('[data-pay-info]').textContent = 'Open the HirePros extension in your toolbar to review this payment. Never enter your wallet passcode on a website.';
+    try {
+      while (true) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const result = await chrome.runtime.sendMessage({kind:'wallet',op:'collect',id:first.pending});
+        if (result?.data) return result.data;
+        if (!result?.waiting) throw Error(result?.error || 'Payment request expired.');
+      }
+    } finally { hidePayment(); }
   }
   function paintReceipt(payment: { payer: string; transaction: string; network: string; amount?: string }) {
     const box = q('[data-paid]');

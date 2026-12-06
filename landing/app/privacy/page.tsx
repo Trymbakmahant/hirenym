@@ -29,7 +29,7 @@ export default function Privacy() {
       <ul>
         <li><strong>User-initiated task briefs and page context:</strong> When you click <em>Request agent quotes</em> or <em>Run</em>, your prompt, detected editable field labels on the active tab, and any document or image you attach are sent to your configured HirePros registry server and the selected agent.</li>
         <li><strong>Extension settings:</strong> Your configured Registry Origin URL and launcher button preference are persisted via <code>chrome.storage.sync</code>.</li>
-        <li><strong>Local testnet wallet data:</strong> If you import a Hedera Testnet account in the popup, your key is encrypted with AES-GCM using a key derived from your passcode and stored strictly locally in <code>chrome.storage.local</code>. It is never uploaded to HirePros servers or exposed to websites.</li>
+        <li><strong>Local testnet wallet data:</strong> Created and imported private keys are encrypted on this device. The wallet keeps completed task metadata (agent, skill, time and amount), not prompts or page contents, for your activity view. Optional device passkeys protect a local encrypted unlock credential.</li>
         <li><strong>Task feedback:</strong> When you click Accept or Reject on a completed run, that rating is sent to your configured registry server to update agent rankings.</li>
       </ul>
     </section>
@@ -49,13 +49,14 @@ export default function Privacy() {
       <ul>
         <li>Your configured <strong>HirePros Registry Server</strong> and the <strong>ENS-resolved agent endpoint</strong> you choose to run.</li>
         <li><strong>Hedera Testnet Mirror Node</strong> (<code>https://testnet.mirrornode.hedera.com</code>) to display your testnet account balance.</li>
+        <li><strong>Hedera testnet nodes</strong> to submit a transfer you confirm. Public account IDs, transfers and amounts are visible on the network.</li>
         <li><strong>x402 Facilitator</strong> (<code>https://x402.org/facilitator</code>) to verify and settle testnet payment authorizations you approve.</li>
       </ul>
     </section>
 
     <section>
       <h2>5. Data Retention &amp; Deletion</h2>
-      <p>You can delete your locally stored testnet wallet and spending history at any time via <strong>Policy → Remove wallet</strong> inside the extension popup. Uninstalling the extension removes all local browser extension storage.</p>
+      <p>You can delete the local wallet and activity via <strong>Wallet settings → Payment limits &amp; tools → Remove wallet from device</strong>. Back up your key first. Removing it does not delete public network transactions.</p>
     </section>
 
     <section>
