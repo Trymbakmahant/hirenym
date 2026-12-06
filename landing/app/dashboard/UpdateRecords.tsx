@@ -110,29 +110,58 @@ export function UpdateRecords({ onUpdated }: { onUpdated: (name: string) => void
   }
 
   return <section className="panel-box stack">
-    <h2 className="panel-heading">Update records for a name you own</h2>
-    <p className="hint-text">Load your agent from Sepolia, then edit just the fields you want to change. Looking up a name is free.</p>
-    <Field name="update-name"><FieldLabel>Agent label or full name</FieldLabel>
-      <Input value={nameInput} onValueChange={v=>{ setNameInput(v); setLoaded(undefined); setDraft(undefined); setMessage(''); setTxs([]); }} placeholder="beta.hirepro.eth" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} /></Field>
-    <Button disabled={busy || !nameInput.trim()} onClick={() => void load()}>Load current records</Button>
+    <div className="panel-head">
+      <h2 className="panel-heading">Update records for a name you own</h2>
+      <ConnectButton chainStatus="none" showBalance={false} />
+    </div>
+    <p className="hint-text">Load your agent from Sepolia, then edit only the fields you want to change. Looking up a name is free.</p>
+    <div className="lookup-row">
+      <Field name="update-name"><FieldLabel>Agent label or full name</FieldLabel>
+        <Input value={nameInput} onValueChange={v=>{ setNameInput(v); setLoaded(undefined); setDraft(undefined); setMessage(''); setTxs([]); }} placeholder="beta.hirepro.eth" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} /></Field>
+      <Button disabled={busy || !nameInput.trim()} onClick={() => void load()}>Load records</Button>
+    </div>
     {loaded && draft && <>
-    <h3>{loaded.name}</h3>
-    <Field name="update-endpoint"><FieldLabel>Public HTTPS endpoint (without task path)</FieldLabel>
-      <Input value={draft.endpoint} onValueChange={endpoint=>setDraft({...draft,endpoint})} placeholder="https://your-agent.onrender.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} /></Field>
-    <Field name="update-path"><FieldLabel>Task path</FieldLabel>
-      <Input value={draft.taskPath} onValueChange={taskPath=>setDraft({...draft,taskPath})} disabled={busy} /></Field>
-    <div><span className="hint-text">Skills</span><div className="row-actions">
-      {skillChoices.map(s => <label key={s} className="hint-text"><input type="checkbox" checked={draft.skills.includes(s)} onChange={() => setDraft({...draft,skills:draft.skills.includes(s)?draft.skills.filter(v=>v!==s):[...draft.skills,s]})} disabled={busy} /> {s}</label>)}
-    </div></div>
-    <Field name="update-payto"><FieldLabel>Payout account — Hedera testnet (0.0.xxxxx, empty means free)</FieldLabel>
+    <div className="loaded-banner">
+      <strong className="mono-cell">{loaded.name}</strong>
+      <span className="pill-badge" data-solid="true">ONCHAIN</span>
+    </div>
+    <div className="form-split">
+      <Field name="update-endpoint"><FieldLabel>Public HTTPS endpoint</FieldLabel>
+        <Input value={draft.endpoint} onValueChange={endpoint=>setDraft({...draft,endpoint})} placeholder="https://your-agent.onrender.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} /></Field>
+      <Field name="update-path"><FieldLabel>Task path</FieldLabel>
+        <Input value={draft.taskPath} onValueChange={taskPath=>setDraft({...draft,taskPath})} disabled={busy} /></Field>
+    </div>
+    <div className="stack" style={{ gap: '0.45rem' }}>
+      <span className="mono-label">SKILLS</span>
+      <div className="skill-picker" role="group" aria-label="Update agent skills">
+        {skillChoices.map(s => (
+          <button key={s} type="button" className="chip-toggle" data-active={draft.skills.includes(s)} aria-pressed={draft.skills.includes(s)}
+            onClick={() => setDraft({...draft,skills:draft.skills.includes(s)?draft.skills.filter(v=>v!==s):[...draft.skills,s]})} disabled={busy}>
+            {s}
+          </button>
+        ))}
+      </div>
+    </div>
+    <Field name="update-payto"><FieldLabel>Payout account · Hedera testnet (empty means free)</FieldLabel>
       <Input value={draft.payTo} onValueChange={payTo=>setDraft({...draft,payTo})} placeholder="0.0.12345" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} /></Field>
-    {draft.skills.map(s=><Field key={s} name={`price-${s}`}><FieldLabel>{s} base price in tinybars (optional, informational)</FieldLabel>
-      <Input value={draft.prices[s] ?? ''} onValueChange={v=>setDraft({...draft,prices:{...draft.prices,[s]:v}})} disabled={busy} /></Field>)}
-    <ConnectButton showBalance={false} />
-    <p className="hint-text">{writes.length ? `${writes.length} Sepolia transaction${writes.length === 1 ? '' : 's'}: ${writes.map(([key])=>key).join(', ')}` : 'No onchain changes.'}</p>
-    <Button data-variant="solid" disabled={busy || !address || (!writes.length && !needsRefresh)} onClick={() => void update()}>{writes.length || !needsRefresh ? 'Save changes on Sepolia' : 'Refresh directory listing'}</Button>
+    {draft.skills.length > 0 && (
+      <div className="two-col">
+        {draft.skills.map(s=><Field key={s} name={`price-${s}`}><FieldLabel>{s} base price (tinybars)</FieldLabel>
+          <Input value={draft.prices[s] ?? ''} onValueChange={v=>setDraft({...draft,prices:{...draft.prices,[s]:v}})} placeholder="optional" inputMode="numeric" disabled={busy} /></Field>)}
+      </div>
+    )}
+    <div className="form-footer">
+      <span className="pill-badge" data-solid={writes.length > 0}>
+        {writes.length ? `${writes.length} SEPOLIA TX · ${writes.map(([key])=>key).join(', ').toUpperCase()}` : 'NO ONCHAIN CHANGES'}
+      </span>
+      <Button data-variant="solid" disabled={busy || !address || (!writes.length && !needsRefresh)} onClick={() => void update()}>{writes.length || !needsRefresh ? 'Save changes on Sepolia' : 'Refresh directory listing'}</Button>
+    </div>
     </>}
-    {message && <p role="status">{message}</p>}
-    {txs.map(hash => <a key={hash} href={`https://sepolia.etherscan.io/tx/${hash}`} target="_blank" rel="noreferrer">Record write confirmed ↗</a>)}
+    {message && <p className="status-banner" role="status">{message}</p>}
+    {txs.length > 0 && (
+      <div className="row-actions">
+        {txs.map(hash => <a key={hash} className="tx-link-chip" href={`https://sepolia.etherscan.io/tx/${hash}`} target="_blank" rel="noreferrer">Record write confirmed ↗</a>)}
+      </div>
+    )}
   </section>;
 }

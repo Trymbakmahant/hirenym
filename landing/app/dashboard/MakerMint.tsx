@@ -286,48 +286,47 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
           <Field name="label" invalid={!!visibleError('label')}>
             <FieldLabel>Agent name</FieldLabel>
             <Input value={labelInput} onValueChange={value => changeField('label', value, setLabel)} onBlur={() => blurField('label', setLabel)} placeholder="notes-alpha" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
-            <span className="hint-text">Clients will see <strong>{label || 'your-agent'}.{parent.name}</strong>.</span>
+            <span className="ens-preview">ENS name: <strong>{label || 'your-agent'}.{parent.name}</strong></span>
             {feedback('label')}
           </Field>
-          <Field name="endpoint" invalid={!!visibleError('endpoint')}>
-            <FieldLabel>Your agent’s public HTTPS address</FieldLabel>
-            <Input value={endpointInput} onValueChange={value => changeField('endpoint', value, setEndpoint)} onBlur={() => blurField('endpoint', setEndpoint)} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
-            {feedback('endpoint')}
-          </Field>
-          <Field name="taskPath" invalid={!!visibleError('taskPath')}>
-            <FieldLabel>Task path</FieldLabel>
-            <Input value={taskPathInput} onValueChange={value => changeField('taskPath', value, setTaskPath)} onBlur={() => blurField('taskPath', setTaskPath)} placeholder="/task" disabled={busy} />
-            {feedback('taskPath')}
-          </Field>
+          <div className="form-split">
+            <Field name="endpoint" invalid={!!visibleError('endpoint')}>
+              <FieldLabel>Public HTTPS address</FieldLabel>
+              <Input value={endpointInput} onValueChange={value => changeField('endpoint', value, setEndpoint)} onBlur={() => blurField('endpoint', setEndpoint)} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+              {feedback('endpoint')}
+            </Field>
+            <Field name="taskPath" invalid={!!visibleError('taskPath')}>
+              <FieldLabel>Task path</FieldLabel>
+              <Input value={taskPathInput} onValueChange={value => changeField('taskPath', value, setTaskPath)} onBlur={() => blurField('taskPath', setTaskPath)} placeholder="/task" disabled={busy} />
+              {feedback('taskPath')}
+            </Field>
+          </div>
           <Field name="payTo" invalid={!!visibleError('payTo')}>
             <FieldLabel>Payout account · Hedera testnet (optional)</FieldLabel>
             <Input value={payToInput} onValueChange={value => changeField('payTo', value, setPayTo)} onBlur={() => blurField('payTo', setPayTo)} placeholder="0.0.12345" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
             {feedback('payTo')}
-            <span className="hint-text">For paid tasks, enter the account that receives testnet HBAR and have your endpoint return a paid quote. Leave blank for free tasks.</span>
+            <span className="hint-text">For paid tasks, enter the account that receives testnet HBAR and return a paid quote. Leave blank for free tasks.</span>
           </Field>
-          <details><summary>Optional: advertise a starting rate</summary>
+          <details className="soft-details"><summary>Optional: advertise a starting rate</summary>
           <Field name="baseTinybars" invalid={!!visibleError('baseTinybars')}>
             <FieldLabel>Advertised base rate in tinybars (optional)</FieldLabel>
             <Input value={baseTinybarsInput} onValueChange={value => changeField('baseTinybars', value, setBaseTinybars)} onBlur={() => blurField('baseTinybars', setBaseTinybars)} placeholder="100000000" inputMode="numeric" disabled={busy} />
             {feedback('baseTinybars')}
-            <p className="muted-note" style={{ margin: '0.25rem 0 0' }}>
-              Informational only — buyers never pay this fixed number. Your agent quotes the real
-              price per task in its <code>/quote</code> response, and that dynamic quote is what
-              the user approves and pays. Leave empty if your pricing is fully dynamic.
+            <p className="hint-text" style={{ marginTop: '0.35rem' }}>
+              Informational only — buyers pay the live dynamic quote returned by your endpoint.
             </p>
           </Field>
           </details>
-          <strong>What can clients hire this agent to do?</strong>
-          <div className="skill-picker" role="group" aria-label="Agent skills" aria-describedby={!skills.length ? 'registration-skills-error' : undefined}>
-            {skillChoices.map(skill => (
-              <button key={skill} type="button" className="chip-toggle" data-active={skills.includes(skill)} aria-pressed={skills.includes(skill)}
-                onClick={() => toggleSkill(skill)} disabled={busy}>{skill}</button>
-            ))}
+          <div className="stack" style={{ gap: '0.45rem' }}>
+            <span className="mono-label">WHAT CAN CLIENTS HIRE THIS AGENT TO DO?</span>
+            <div className="skill-picker" role="group" aria-label="Agent skills" aria-describedby={!skills.length ? 'registration-skills-error' : undefined}>
+              {skillChoices.map(skill => (
+                <button key={skill} type="button" className="chip-toggle" data-active={skills.includes(skill)} aria-pressed={skills.includes(skill)}
+                  onClick={() => toggleSkill(skill)} disabled={busy}>{skill}</button>
+              ))}
+            </div>
+            {!skills.length && <span id="registration-skills-error" className="warn-text" role="status">Select at least one capability for your agent.</span>}
           </div>
-          {!skills.length && <span id="registration-skills-error" className="warn-text" role="status">Select at least one capability for your agent.</span>}
-          <Button type="button" data-variant="solid" disabled={!ready} onClick={() => void mint()}>
-            {busy ? 'Registering…' : 'Register on Sepolia'}
-          </Button>
           </>}
           {steps.length > 0 && (
             <ol className="mint-steps">
@@ -342,11 +341,20 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
             </ol>
           )}
           {error && <p className="warn-text">{error}</p>}
+          <div className="form-actions">
+            {(authorized || busy) && (
+              <Button type="button" data-variant="solid" disabled={!ready} onClick={() => void mint()}>
+                {busy ? 'Registering…' : 'Register on Sepolia'}
+              </Button>
+            )}
+            {(!isConnected || wrongChain || authorized || !parent?.name) && (
+              <Button type="button" disabled={busy} onClick={onUseExisting}>
+                List existing .eth agent →
+              </Button>
+            )}
+          </div>
         </div>
       )}
-      {(!isConnected || wrongChain || authorized || !parent?.name) && <Button type="button" disabled={busy} onClick={onUseExisting}>
-        Already have a configured .eth agent? List it instead →
-      </Button>}
     </section>
   );
 }

@@ -690,7 +690,7 @@ export function DashboardPage() {
                   ? 'Listed, but the endpoint did not return a valid quote.' : 'Ready for jobs: the endpoint returned a valid quote.'}</p></div>
               <div className="row-actions"><Button onClick={() => setTab('health')}>View agent status</Button>
                 <Button onClick={() => { setListedName(''); setRegisterError(''); setRegistrationPath('new'); }}>Register another agent</Button></div>
-            </section> : <>
+            </section> : <div className="two-col register-grid">
               <div hidden={registrationPath !== 'new'}><MakerMint onUseExisting={() => setRegistrationPath('existing')} onRegistered={name => { setListedName(name); void runAction(async () => { await refresh(); await runHealthCheck(); }); }} /></div>
             <section className="panel-box" hidden={registrationPath !== 'existing'}>
               <div className="panel-head">
@@ -712,14 +712,16 @@ export function DashboardPage() {
                   />
                   <FieldError>{state => registerError || state.message}</FieldError>
                 </Field>
-                <Button type="submit" data-variant="solid" disabled={Boolean(snapshot?.demo) || busy}>
-                  List agent
-                </Button>
+                <div className="form-actions">
+                  <Button type="submit" data-variant="solid" disabled={Boolean(snapshot?.demo) || busy}>
+                    List agent
+                  </Button>
+                  <Button type="button" onClick={() => setRegistrationPath('new')}>Back to creating a fleet name</Button>
+                </div>
               </form>
-              <Button type="button" onClick={() => setRegistrationPath('new')}>Back to creating a fleet name</Button>
             </section>
             <UpdateRecords onUpdated={name => { setListedName(name); void runAction(async () => { await refresh(); await runHealthCheck(); }); }} />
-            </>}
+            </div>}
           </TabsPanel>
 
         {tab === 'health' && snapshot && !snapshot.demo && <details className="owner-advanced">
