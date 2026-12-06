@@ -28,6 +28,7 @@ import { score } from '../../../packages/contracts/tasks.js';
 import { MakerMint } from './MakerMint.js';
 import { ParentSetup } from './ParentSetup.js';
 import { AgentReputation } from './AgentReputation.js';
+import { UpdateRecords } from './UpdateRecords.js';
 
 
 interface HealthResponse {
@@ -687,6 +688,7 @@ export function DashboardPage() {
               </form>
               <Button type="button" onClick={() => setRegistrationPath('new')}>Back to creating a fleet name</Button>
             </section>
+            <UpdateRecords onUpdated={name => { setListedName(name); void runAction(async () => { await refresh(); await runHealthCheck(); }); }} />
             </>}
           </TabsPanel>
 
