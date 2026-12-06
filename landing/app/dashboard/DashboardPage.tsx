@@ -23,14 +23,10 @@ import type {
   Route,
   TaskResult,
 } from '../../../packages/contracts/tasks.js';
-import type { RoutePath } from './App.js';
 import { api } from './api.js';
 import { MakerMint } from './MakerMint.js';
 import { ParentSetup } from './ParentSetup.js';
 
-interface Props {
-  onNavigate: (to: RoutePath) => void;
-}
 
 interface HealthResponse {
   checkedAt: number;
@@ -89,7 +85,7 @@ function ActivityGrid() {
   );
 }
 
-export function DashboardPage({ onNavigate }: Props) {
+export function DashboardPage() {
   const perfCaptionId = useId();
   const runsCaptionId = useId();
   const ledgerCaptionId = useId();
@@ -358,7 +354,7 @@ export function DashboardPage({ onNavigate }: Props) {
       <aside className="dash-sidebar" aria-label="Dashboard navigation">
         <div className="sidebar-top">
           <div className="sidebar-brand-row">
-            <a className="brand" href="/" onClick={e => { e.preventDefault(); onNavigate('/'); }}>
+            <a className="brand" href="/">
               HirePros ↗
             </a>
             <span className="pill-badge" data-solid="true">{modeLabel}</span>
@@ -379,7 +375,7 @@ export function DashboardPage({ onNavigate }: Props) {
           <Button data-variant="solid" disabled={busy} onClick={() => void runAction(refresh)}>
             Refresh
           </Button>
-          <a className="nav-link" href="/" onClick={e => { e.preventDefault(); onNavigate('/'); }}>
+          <a className="nav-link" href="/">
             ← Overview page
           </a>
         </div>

@@ -113,8 +113,9 @@ Allows the background extension service to send user-approved task briefs and qu
 - [x] I do not use or transfer user data to determine creditworthiness or for lending purposes
 
 ### Privacy Policy URL [REQUIRED]
-Host [docs/privacy-policy.md](docs/privacy-policy.md) publicly (for example, push to GitHub and enable GitHub Pages or use the raw/repo link or add a `/privacy` route on your deployed app):
-- Repo source: [docs/privacy-policy.md](docs/privacy-policy.md)
+Served at `/privacy` by the [Next.js privacy route](landing/app/privacy/page.tsx):
+- **Live URL to paste in Chrome Web Store:** `https://hirepros-sooty.vercel.app/privacy`
+- Markdown source: [docs/privacy-policy.md](docs/privacy-policy.md)
 
 ---
 

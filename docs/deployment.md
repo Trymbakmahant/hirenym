@@ -28,8 +28,10 @@ storage for `DB_PATH` if those records must survive redeployments.
 ## 2. Landing on Vercel
 
 Import `landing/` as the Vercel project root. Set `HIREPROS_REGISTRY_ORIGIN` to the
-actual Render HTTPS origin (no trailing slash). The configured build writes static HTML
-with the correct console links into `dist/`.
+actual Render HTTPS origin (no trailing slash). Use the Next.js framework preset
+and include files outside the root directory for workspace dependencies. The Next
+build exports the site to `landing/out/`. Render serves the same frontend at
+`/dashboard` on the API origin so cookies and wallet registration work as before.
 
 ## 3. Makers via tunnel
 

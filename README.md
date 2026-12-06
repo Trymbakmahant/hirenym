@@ -23,7 +23,8 @@ logic inside it. Do not import a server credential into an extension bundle.
 | Source | Responsibility |
 | --- | --- |
 | `apps/extension/` | ZeniWallet-style Vite/MV3 multi-entry build: React popup, worker, isolated content bridge, MAIN-world provider. The worker embeds a passcode-encrypted Hedera testnet session wallet with a configurable spending policy; keys never enter content scripts. |
-| `apps/registry/` | Static landing (no JS), dashboard, SQLite directory, consent-gated dispatch and analytics. |
+| `landing/app/` | Next.js App Router frontend: landing, privacy policy and wallet-connected maker console. |
+| `apps/registry/` | Registry API, SQLite directory, consent-gated dispatch and analytics. Serves the exported Next.js frontend on the API origin. |
 | `services/example-maker/` | Runnable email, video and research templates behind a common task endpoint; no model key. Also hosts the example caller website. |
 | `services/local-agents/` | Real form and page-notes agents using local Ollama, plus a thumbnail agent using the free Pollinations Classic API. |
 | `packages/contracts/` | Shared TypeScript agent metadata. |

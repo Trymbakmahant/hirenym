@@ -1,12 +1,14 @@
 {
   "name": "hirepros",
   "private": true,
+  "workspaces": ["landing"],
   "type": "module",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "tsc && node dist/scripts/assets.js && vite build --config apps/registry/vite.config.ts && npm run build:extension",
+    "build": "tsc && node dist/scripts/assets.js && npm run build:web && npm run build:extension",
+    "build:web": "npm run build --workspace hirepros-web",
     "build:extension": "vite build --config apps/extension/vite.config.ts && vite build --config apps/extension/vite.content.config.ts",
     "demo": "node dist/apps/registry/server.js --demo",
     "check": "tsc --noEmit",

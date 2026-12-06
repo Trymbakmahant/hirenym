@@ -3,3 +3,4 @@ dist/
 .env
 .data/
 .devin/config.local.json
+.vercel/

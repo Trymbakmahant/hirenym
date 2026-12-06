@@ -1,10 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createReadStream, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { createPublicClient, http, parseAbi, isAddress, isAddressEqual, getAddress, keccak256, stringToBytes, zeroAddress, type Address } from 'viem';
 import { sepolia } from 'viem/chains';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { classify, isSkill, localSkill, offersSkill, rankedAgents, score, selectAgent, type Candidate, type HealthCheck } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
@@ -26,15 +25,16 @@ const demo = process.argv.includes('--demo');
 const localAgents = demo && process.argv.includes('--local-agents');
 mkdirSync('.data', { recursive: true });
 const directory = new Directory(new DatabaseSync(process.env.DB_PATH || `.data/${localAgents ? 'local-agents' : demo ? 'sandbox' : 'sepolia'}.sqlite`), demo, localAgents);
-const registryDir = fileURLToPath(new URL('.', import.meta.url));
-const assetsDir = resolve(registryDir, 'assets');
-const indexHtml = readFileSync(new URL('index.html', import.meta.url));
+const webDir = resolve('landing/out');
+const assetsDir = resolve(webDir, '_next/static');
+const pages = new Map([['/', 'index.html'], ['/dashboard', 'dashboard.html'], ['/privacy', 'privacy.html']]);
 const mimeTypes: Record<string, string> = {
   '.js': 'text/javascript',
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.json': 'application/json',
+  '.woff2': 'font/woff2',
 };
 const live = async (name: unknown) => taskAgent(await resolveAgent(name));
 const bidKey = randomBytes(32);
@@ -51,18 +51,21 @@ createServer(async (req, res) => {
     if (req.headers.host !== origin.host) return reply(403, { error: 'Unexpected host.' });
     const path = new URL(req.url || '/', origin).pathname;
     urlPath = path;
-    if (req.method === 'GET' && (path === '/' || path === '/dashboard')) {
+    const pageFile = pages.get(path.replace(/\/$/, '') || '/');
+    if ((req.method === 'GET' || req.method === 'HEAD') && pageFile) {
+      const html = readFileSync(resolve(webDir, pageFile));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
-      return res.end(indexHtml);
+      return res.end(req.method === 'HEAD' ? undefined : html);
     }
-    if (req.method === 'GET' && path.startsWith('/assets/')) {
-      const file = resolve(assetsDir, path.slice('/assets/'.length));
+    if ((req.method === 'GET' || req.method === 'HEAD') && path.startsWith('/_next/static/')) {
+      const file = resolve(assetsDir, decodeURIComponent(path.slice('/_next/static/'.length)));
       const type = mimeTypes[extname(file)];
-      if (file.startsWith(assetsDir + sep) && type && existsSync(file)) {
-        res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`,
+      if (file.startsWith(assetsDir + sep) && type && statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        res.writeHead(200, { 'Content-Type': type,
           'Cache-Control': 'public, max-age=31536000, immutable', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
-        return res.end(readFileSync(file));
+        if (req.method === 'HEAD') return res.end();
+        return createReadStream(file).on('error', () => res.destroy()).pipe(res);
       }
     }
     let owner = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9-]{36})(?:;|$)/)?.[1];
