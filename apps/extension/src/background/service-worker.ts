@@ -1,6 +1,9 @@
 import { expireUnlock, lockAlarm, markTaskVerdict, previewImport, rememberTask, walletBalance, walletExport, walletForget, walletLock, walletSend, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
 import { generatePhrase } from './import-key.js';
 
+// The Hedera SDK browser build calls window.crypto; workers expose it on globalThis.
+(globalThis as Record<string, unknown>).window ??= globalThis;
+
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let queue = Promise.resolve();
 function ordered<T>(fn: () => Promise<T>) {
@@ -46,7 +49,7 @@ chrome.commands.onCommand.addListener(command => {
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   // Only these fixed operations are exposed; page callers cannot choose a fetch URL.
-  if (msg.kind === 'agent-api' && sender.tab && ['route', 'run', 'rate'].includes(msg.path)) {
+  if (msg.kind === 'agent-api' && sender.tab && ['route', 'run', 'rate','hcs-review'].includes(msg.path)) {
     void (async () => {
       const wallet = await walletStatus();
       const identity = wallet.configured ? (wallet.alias || wallet.accountId) : undefined;
@@ -59,6 +62,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(msg.body), signal: AbortSignal.timeout(200000)
       });
+      if (msg.path==='hcs-review' && res.status===404) throw Error('This registry needs the HCS update. No rating was saved. Retry after deployment.');
       const data = await res.json();
       if (!res.ok) throw Error(data.error || 'Agent request failed.');
       if (msg.path === 'run' && typeof data.id === 'string') {
@@ -66,23 +70,21 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         const txId = typeof data.payment?.transaction === 'string' && data.payment.transaction
           ? String(data.payment.transaction).slice(0, 120)
           : undefined;
-        const reviewUrl = /^[0-9a-f]{64}$/.test(data.reviewSecret ?? '') ? `${origin}/dashboard#agent=${encodeURIComponent(data.name)}&review=${data.reviewSecret}` : undefined;
         delete data.reviewSecret;
-        data.onchainReview = !!reviewUrl;
         if (identity) {
           await ordered(() => rememberTask(identity, {
             id: data.id,
             t: Date.now(),
             agent: String(data.name).slice(0, 255),
             skill: String(data.skill).slice(0, 40),
-            reviewUrl,
             ...(txId ? { txId } : {}),
             amount: /^\d{1,19}$/.test(String(settled)) ? String(settled) : '0',
           }));
         }
       }
-      if (msg.path === 'rate' && typeof msg.body?.id === 'string' && (msg.body?.verdict === 'accept' || msg.body?.verdict === 'reject')) {
-        await ordered(() => markTaskVerdict(msg.body.id, msg.body.verdict));
+      if ((msg.path === 'rate' || msg.path==='hcs-review') && typeof msg.body?.id === 'string' && (msg.body?.verdict === 'accept' || msg.body?.verdict === 'reject')) {
+        if ((msg.path==='hcs-review' || msg.body.publish==='hcs') && (!data.sequence || !data.txId || data.network!=='hedera:testnet')) throw Error('No HCS receipt returned. Rating not confirmed.');
+        await ordered(() => markTaskVerdict(msg.body.id, msg.body.verdict, data.txId));
       }
       respond({ data });
     })().catch(error => respond({ error: error instanceof TypeError

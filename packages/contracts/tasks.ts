@@ -16,9 +16,10 @@ export interface Agent {
 }
 export interface Listing extends Agent {
   managed: boolean; enabled: boolean; completed: number; accepted: number; rejected: number;
-  ratingSource?: 'sepolia' | 'unavailable';
+  ratingSource?: 'hcs' | 'sepolia' | 'unavailable';
 }
 export interface RunRecord {
+  reviewTx?: string;
   id: string;
   name: string;
   skill: Skill;
@@ -29,6 +30,7 @@ export interface RunRecord {
   createdAt: number;
 }
 export interface LedgerEntry {
+  amountUnverified?: boolean;
   id: string;
   createdAt: number;
   direction: 'revenue' | 'cost';
@@ -81,7 +83,7 @@ export interface TaskResult {
   image?: ImageArtifact;
 }
 export interface ExtensionRun extends TaskResult {
-  onchainReview?: boolean;
+  reviewMode?: 'hcs'|'sandbox';
   rateToken?: string;
   id: string; name: string; skill: Skill; accepted: number; rejected: number; score: number;
   payment?: PaymentReceipt;

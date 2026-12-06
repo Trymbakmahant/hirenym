@@ -25,3 +25,7 @@ CREATE TABLE IF NOT EXISTS hirepros.ledger (
 CREATE TABLE IF NOT EXISTS hirepros.review_receipts (
   secret_hash text PRIMARY KEY, job text UNIQUE NOT NULL, name text NOT NULL, buyer text
 );
+CREATE TABLE IF NOT EXISTS hirepros.hcs_reviews (
+  job text PRIMARY KEY REFERENCES hirepros.runs(id), verdict text NOT NULL CHECK(verdict IN ('accept','reject')),
+  topic text NOT NULL, tx_id text UNIQUE NOT NULL, sequence text, created_at timestamptz NOT NULL DEFAULT now()
+);

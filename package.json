@@ -21,7 +21,8 @@
     "agents:down": "node dist/scripts/local-agents.js down",
     "agents:status": "node dist/scripts/local-agents.js status",
     "test": "npm run build && node --test dist/tests/*.test.js",
-    "ens:setup": "node --env-file-if-exists=.env dist/scripts/ens-setup.js"
+    "ens:setup": "node --env-file-if-exists=.env dist/scripts/ens-setup.js",
+    "hcs:topic": "node --env-file-if-exists=.env scripts/create-review-topic.mjs"
   },
   "dependencies": {
     "@hiero-ledger/sdk": "2.90.1",

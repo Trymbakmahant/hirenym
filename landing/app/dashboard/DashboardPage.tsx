@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useAccount, usePublicClient } from 'wagmi';
+import { ConnectButton } from '@rainbow-me/rainbowkit';
+import { useQuery } from '@tanstack/react-query';
+import { nameLifecycle } from '../../../sponsors/ensv2.js';
 import { Button } from '@ui-sdk/react/button';
 import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
@@ -27,7 +31,6 @@ import { api } from './api.js';
 import { score } from '../../../packages/contracts/tasks.js';
 import { MakerMint } from './MakerMint.js';
 import { ParentSetup } from './ParentSetup.js';
-import { AgentReputation } from './AgentReputation.js';
 import { EarningsCharts } from './EarningsCharts.js';
 import { UpdateRecords } from './UpdateRecords.js';
 
@@ -124,13 +127,14 @@ export function DashboardPage() {
   const [ledgerPurpose, setLedgerPurpose] = useState('');
   const [ledgerTxId, setLedgerTxId] = useState('');
   const [ledgerError, setLedgerError] = useState('');
-  const [earningsAgent, setEarningsAgent] = useState('');
+  const {address} = useAccount();
+  const sepolia = usePublicClient({chainId:11155111});
+  const [selection,setSelection] = useState<{wallet?:string;value:string}>();
 
   const [task, setTask] = useState('');
   const [skill, setSkill] = useState('auto');
   const [selected, setSelected] = useState<Route>();
-  const [output, setOutput] = useState<(TaskResult & { id: string; reviewSecret?:string; agentName?:string })>();
-  const reviewParams = useMemo(()=>new URLSearchParams(window.location.hash.slice(1)),[]);
+  const [output, setOutput] = useState<(TaskResult & { id: string; reviewMode?:string; agentName?:string; reviewTx?:string })>();
   const [rated, setRated] = useState(false);
   const [requester, setRequester] = useState('');
   const [sourceNote, setSourceNote] = useState('');
@@ -318,14 +322,32 @@ export function DashboardPage() {
     else costTiny += amt;
   }
   const netTiny = revenueTiny - costTiny;
-  const earningsRows = earningsAgent ? ledger.filter(entry => entry.agentName === earningsAgent) : ledger;
+  const names = Array.from(new Set([...agents.map(a=>a.name),...ledger.map(e=>e.agentName)])).sort();
+  const ownerView = !!address && snapshot?.demo===false;
+  const ownership = useQuery({
+    queryKey:['earnings-owners',address,names],enabled:!!sepolia && ownerView && tab==='hedera',
+    staleTime:30000,retry:1,
+    queryFn:async()=>{
+      const results = await Promise.allSettled(names.map(async name=>{
+        const levels = await nameLifecycle(sepolia!,name);
+        return levels.every(l=>l.status===2) && levels[0]?.owner.toLowerCase()===address?.toLowerCase() ? name : undefined;
+      }));
+      return {names:results.flatMap(r=>r.status==='fulfilled' && r.value ? [r.value] : []),partial:results.some(r=>r.status==='rejected')};
+    },
+  });
+  const earningsAgent = selection && selection.wallet===address ? selection.value : ownerView?'__owned__':'__all__';
+  const mine = ownerView && earningsAgent==='__owned__';
+  const earningsRows = mine ? ledger.filter(e=>ownership.data?.names.includes(e.agentName))
+    : earningsAgent==='__all__' || earningsAgent==='__owned__' ? ledger : ledger.filter(e=>e.agentName===earningsAgent);
+  const unresolved = earningsRows.filter(e=>e.amountUnverified).length;
+  const knownRows = earningsRows.filter(e=>!e.amountUnverified);
+  const totalsReady = !!snapshot && !(mine && (ownership.isPending || ownership.isError || ownership.data?.partial));
   const revenue = earningsRows.reduce((sum, entry) => entry.direction === 'revenue' ? sum + BigInt(entry.amountTinybars) : sum, 0n);
   const costs = earningsRows.reduce((sum, entry) => entry.direction === 'cost' ? sum + BigInt(entry.amountTinybars) : sum, 0n);
   const earningsAgentOptions = [
     { value: '__all__', label: 'All listed agents' },
-    ...Array.from(new Set([...agents.map(a => a.name), ...ledger.map(e => e.agentName), ...(earningsAgent ? [earningsAgent] : [])]))
-      .sort()
-      .map(name => ({ value: name, label: name })),
+    ...(ownerView?[{value:'__owned__',label:'My ENS agents'}]:[]),
+    ...names.map(name => ({ value: name, label: name })),
   ];
 
   const avgLatencyByAgent = useMemo(() => {
@@ -340,7 +362,6 @@ export function DashboardPage() {
     return totals;
   }, [recentRuns]);
 
-  const x402Count = Object.values(healthMap).filter(h => h.status === 'online-x402').length;
   const onlineCount = Object.values(healthMap).filter(h => h.status !== 'offline').length;
 
   const modeLabel = !snapshot
@@ -407,7 +428,7 @@ export function DashboardPage() {
             {lastHealthAt > 0 && (
               <span className="pill-badge">{`PROBE ${formatTime(lastHealthAt)}`}</span>
             )}
-            <span className="pill-badge">{`${onlineCount}/${agents.length} ONLINE`}</span>
+            <span className="pill-badge">{lastHealthAt ? `${onlineCount}/${Object.keys(healthMap).length} ONLINE` : 'HEALTH NOT CHECKED'}</span>
           </div>
         </header>
 
@@ -454,9 +475,6 @@ export function DashboardPage() {
 
         {/* OVERVIEW */}
         <TabsPanel value="overview" className="dash-panel-stack">
-          {!snapshot?.demo && reviewParams.get('review') && (
-            <AgentReputation defaultName={reviewParams.get('agent') || undefined} secret={reviewParams.get('review') || undefined} />
-          )}
           <section className="panel-box">
             <div className="panel-head">
               <h2 className="panel-heading">Agent Performance</h2>
@@ -508,7 +526,7 @@ export function DashboardPage() {
                             {avg ? ` (${Math.round(avg.sum / avg.count)}ms)` : ''}
                           </td>
                           <td data-label="Ratings" className="mono-cell">
-                            {agent.ratingSource==='unavailable' ? 'Unavailable' : `${agent.accepted} / ${agent.rejected}${agent.ratingSource ? ' · Sepolia' : ''}`}
+                            {agent.ratingSource==='unavailable' ? 'Unavailable' : `${agent.accepted} / ${agent.rejected}${agent.ratingSource ? ` · ${agent.ratingSource.toUpperCase()}` : ''}`}
                           </td>
                           <td data-label="Rank">
                             {!agent.accepted && !agent.rejected ? (agent.ratingSource==='unavailable' ? '—' : 'Not rated yet') : <Meter value={rankPercent(agent)} min={0} max={100}>
@@ -609,6 +627,7 @@ export function DashboardPage() {
                             <span className="pill-badge" data-solid={run.verdict === 'accept'}>
                               {run.verdict ? run.verdict.toUpperCase() : 'UNRATED'}
                             </span>
+                            {run.reviewTx && <a href={`https://hashscan.io/testnet/transaction/${encodeURIComponent(run.reviewTx)}`} target="_blank" rel="noreferrer"> HCS receipt ↗</a>}
                           </td>
                         </tr>
                       ))}
@@ -619,14 +638,7 @@ export function DashboardPage() {
             </section>
           </div>
 
-          {!snapshot?.demo && !reviewParams.get('review') && (
-            <details className="owner-advanced">
-              <summary>Verify onchain ENS reputation (Sepolia)</summary>
-              <div className="dash-panel-stack">
-                <AgentReputation defaultName={reviewParams.get('agent') || undefined} />
-              </div>
-            </details>
-          )}
+          {!snapshot?.demo && <p className="hint-text">ENSv2 resolves each maker's identity and payout instructions. HCS records public reviews for those ENS names. Verify a confirmed review using its receipt in Recent calls.</p>}
         </TabsPanel>
 
         {/* HEALTH & ENSv2 */}
@@ -743,51 +755,116 @@ export function DashboardPage() {
 
         {/* HEDERA x402 & P&L */}
         <TabsPanel value="hedera" className="dash-panel-stack">
+          {(() => {
+            const scopedAgents = mine
+              ? agents.filter(a => ownership.data?.names.includes(a.name))
+              : earningsAgent === '__all__' || earningsAgent === '__owned__'
+                ? agents
+                : agents.filter(a => a.name === earningsAgent);
+            const scopedPaidCount = scopedAgents.filter(a => Boolean(a.payTo)).length;
+            const scopedX402Count = scopedAgents.filter(a => healthMap[a.name]?.status === 'online-x402').length;
+            const scopedRevCount = earningsRows.filter(e => e.direction === 'revenue' && Boolean(e.txId)).length;
+            const scopedCostCount = earningsRows.filter(e => e.direction === 'cost' && Boolean(e.txId)).length;
+            return (<>
           <div className="panel-box earnings-toolbar">
-            <div className="earnings-filter-group">
-              <span className="mono-label">SHOW EARNINGS FOR</span>
-              <Select
-                value={earningsAgent || '__all__'}
-                onValueChange={v => setEarningsAgent(!v || v === '__all__' ? '' : v)}
-                items={earningsAgentOptions}
-              >
-                <SelectTrigger className="earnings-select-trigger">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {earningsAgentOptions.map(opt => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      <SelectItemText>{opt.label}</SelectItemText>
-                      <SelectItemIndicator />
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="earnings-toolbar-row">
+              <div className="earnings-filter-group">
+                <label className="mono-label" htmlFor="earnings-scope">Show earnings for</label>
+                <span className="dash-select-wrap">
+                  <select id="earnings-scope" className="earnings-select-trigger" value={earningsAgent}
+                    onChange={e=>setSelection({wallet:address,value:e.target.value})}>
+                    {earningsAgentOptions.map(opt=><option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                  </select>
+                </span>
+              </div>
+              {!snapshot?.demo && <div className="earnings-wallet-box"><ConnectButton showBalance={false}/></div>}
             </div>
-            <p className="hint-text">Recorded settlements on Hedera testnet ({earningsRows.length} tx), not a wallet balance.</p>
+            <p className="hint-text">{mine ? ownership.isPending ? 'Checking ENS ownership on Sepolia… ' :
+              ownership.isError || ownership.data?.partial ? 'Some ENS ownership records could not be verified. ' :
+              ownership.data?.names.length ? `Owned: ${ownership.data.names.join(', ')}. ` : 'This wallet owns no listed ENS agents. ' :
+              !address && !snapshot?.demo ? 'Connect the ENS owner wallet to filter by your agents. ' : ''}
+              Showing {earningsRows.length} of {ledger.length} latest ledger records (not a wallet balance).
+              {unresolved>0 && ` ${unresolved} settlement amount(s) awaiting verification.`}</p>
           </div>
 
           <section className="metrics-grid-3" aria-label="Hedera P&L">
             <div className="metric-card">
               <span className="mono-label">REVENUE</span>
-              <strong className="metric-value">{formatHbar(revenue)}</strong>
+              <strong className="metric-value">{totalsReady && (!unresolved || knownRows.length) ? formatHbar(revenue) : '—'}</strong>
             </div>
             <div className="metric-card">
               <span className="mono-label">INPUT COSTS</span>
-              <strong className="metric-value">{formatHbar(costs)}</strong>
+              <strong className="metric-value">{totalsReady ? formatHbar(costs) : '—'}</strong>
             </div>
             <div className="metric-card">
               <span className="mono-label">NET PROFIT</span>
-              <strong className="metric-value">{formatHbar(revenue - costs)}</strong>
+              <strong className="metric-value">{totalsReady && !unresolved ? formatHbar(revenue - costs) : '—'}</strong>
             </div>
           </section>
 
-          <EarningsCharts rows={earningsRows} revenue={revenue} costs={costs} formatHbar={formatHbar} />
+          {totalsReady && knownRows.length>0 && <EarningsCharts rows={knownRows} revenue={revenue} costs={costs} formatHbar={formatHbar} />}
 
-          <div className="two-col">
+          <section className="panel-box">
+            <div className="panel-head">
+              <h2 className="panel-heading">Transaction Ledger</h2>
+              <span className="pill-badge">{`${earningsRows.length} TX`}</span>
+            </div>
+            {earningsRows.length === 0 ? (
+              <p className="empty-state">No payments recorded for this selection yet.</p>
+            ) : (
+              <div tabIndex={0} role="region" aria-labelledby={ledgerCaptionId} className="table-wrapper">
+                <table className="data-table">
+                  <caption id={ledgerCaptionId}>Hedera ledger</caption>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Type</th>
+                      <th>Agent</th>
+                      <th>Amount</th>
+                      <th>Counterparty</th>
+                      <th>Purpose</th>
+                      <th>HashScan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {earningsRows.map(entry => (
+                      <tr key={entry.id}>
+                        <th scope="row">{formatTime(entry.createdAt)}</th>
+                        <td data-label="Type">
+                          <span className="pill-badge" data-solid={entry.direction === 'revenue'}>
+                            {entry.direction.toUpperCase()}
+                          </span>
+                        </td>
+                        <td data-label="Agent" className="mono-cell">{entry.agentName}</td>
+                        <td data-label="Amount" className="mono-cell">
+                          {entry.amountUnverified ? 'Unverified' : `${entry.direction === 'revenue' ? '+' : '-'}${formatHbar(BigInt(entry.amountTinybars))}`}
+                        </td>
+                        <td data-label="Counterparty" className="mono-cell">{entry.counterparty}</td>
+                        <td data-label="Purpose">{entry.purpose}</td>
+                        <td data-label="HashScan" className="mono-cell">
+                          <a
+                            href={`https://hashscan.io/testnet/transaction/${encodeURIComponent(entry.txId)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Verify ↗
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <div className={snapshot?.manualLedgerEnabled ? 'two-col' : undefined}>
             <section className="panel-box">
               <div className="panel-head">
                 <h2 className="panel-heading">Payment setup</h2>
+                {earningsAgent !== '__all__' && (
+                  <span className="pill-badge">{earningsAgent === '__owned__' ? 'MY AGENTS' : earningsAgent}</span>
+                )}
               </div>
               <div className="checklist">
                 <div className="check-row">
@@ -798,26 +875,26 @@ export function DashboardPage() {
                 </div>
                 <div className="check-row">
                   <span>Hedera payTo in ENS</span>
-                  <span className="pill-badge" data-solid={Boolean(snapshot?.readiness.paidMakersCount)}>
-                    {snapshot?.readiness.paidMakersCount ? `${snapshot.readiness.paidMakersCount} ACTIVE` : 'NONE'}
+                  <span className="pill-badge" data-solid={scopedPaidCount > 0}>
+                    {scopedPaidCount ? `${scopedPaidCount} ACTIVE` : 'NONE'}
                   </span>
                 </div>
                 <div className="check-row">
                   <span>x402 402 quote live</span>
-                  <span className="pill-badge" data-solid={x402Count > 0}>
-                    {x402Count > 0 ? `${x402Count} ACTIVE` : 'FREE'}
+                  <span className="pill-badge" data-solid={scopedX402Count > 0}>
+                    {!lastHealthAt ? 'NOT CHECKED' : scopedX402Count > 0 ? `${scopedX402Count} ACTIVE` : 'NONE ACTIVE'}
                   </span>
                 </div>
                 <div className="check-row">
                   <span>Customer revenue tx</span>
-                  <span className="pill-badge" data-solid={Boolean(snapshot?.readiness.hasRevenueTx)}>
-                    {snapshot?.readiness.hasRevenueTx ? 'LOGGED' : 'MISSING'}
+                  <span className="pill-badge" data-solid={scopedRevCount > 0}>
+                    {scopedRevCount > 0 ? `LOGGED (${scopedRevCount})` : 'MISSING'}
                   </span>
                 </div>
                 <div className="check-row">
                   <span>Provider cost tx</span>
-                  <span className="pill-badge" data-solid={Boolean(snapshot?.readiness.hasCostTx)}>
-                    {snapshot?.readiness.hasCostTx ? 'LOGGED' : 'MISSING'}
+                  <span className="pill-badge" data-solid={scopedCostCount > 0}>
+                    {scopedCostCount > 0 ? `LOGGED (${scopedCostCount})` : 'MISSING'}
                   </span>
                 </div>
                 <div className="check-row">
@@ -902,59 +979,8 @@ export function DashboardPage() {
               </form>
             </section>}
           </div>
-
-          <section className="panel-box">
-            <div className="panel-head">
-              <h2 className="panel-heading">Transaction Ledger</h2>
-            </div>
-            {earningsRows.length === 0 ? (
-              <p className="empty-state">No payments recorded for this selection yet.</p>
-            ) : (
-              <div tabIndex={0} role="region" aria-labelledby={ledgerCaptionId} className="table-wrapper">
-                <table className="data-table">
-                  <caption id={ledgerCaptionId}>Hedera ledger</caption>
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Type</th>
-                      <th>Agent</th>
-                      <th>Amount</th>
-                      <th>Counterparty</th>
-                      <th>Purpose</th>
-                      <th>HashScan</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {earningsRows.map(entry => (
-                      <tr key={entry.id}>
-                        <th scope="row">{formatTime(entry.createdAt)}</th>
-                        <td data-label="Type">
-                          <span className="pill-badge" data-solid={entry.direction === 'revenue'}>
-                            {entry.direction.toUpperCase()}
-                          </span>
-                        </td>
-                        <td data-label="Agent" className="mono-cell">{entry.agentName}</td>
-                        <td data-label="Amount" className="mono-cell">
-                          {`${entry.direction === 'revenue' ? '+' : '-'}${formatHbar(BigInt(entry.amountTinybars))}`}
-                        </td>
-                        <td data-label="Counterparty" className="mono-cell">{entry.counterparty}</td>
-                        <td data-label="Purpose">{entry.purpose}</td>
-                        <td data-label="HashScan" className="mono-cell">
-                          <a
-                            href={`https://hashscan.io/testnet/transaction/${encodeURIComponent(entry.txId)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Verify ↗
-                          </a>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          </>);
+          })()}
         </TabsPanel>
 
         {/* TEST RUNNER */}
@@ -1056,36 +1082,14 @@ export function DashboardPage() {
                       {`Share with ${requester}`}
                     </Button>
                   )}
-                  {!snapshot?.demo && (output.reviewSecret ? <AgentReputation defaultName={output.agentName} secret={output.reviewSecret}/> : <p>Onchain reviews are not enabled for this run.</p>)}
-                  {snapshot?.demo && !rated && (
-                    <>
-                      <Button
-                        data-variant="solid"
-                        disabled={busy}
-                        onClick={() =>
-                          void runAction(async () => {
-                            await api('rate', { id: output.id, verdict: 'accept' });
-                            setRated(true);
-                            await refresh();
-                          })
-                        }
-                      >
-                        Accept
-                      </Button>
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          void runAction(async () => {
-                            await api('rate', { id: output.id, verdict: 'reject' });
-                            setRated(true);
-                            await refresh();
-                          })
-                        }
-                      >
-                        Reject
-                      </Button>
-                    </>
-                  )}
+                  {output.reviewTx && <a href={`https://hashscan.io/testnet/transaction/${encodeURIComponent(output.reviewTx)}`} target="_blank" rel="noreferrer">HCS review confirmed · {output.reviewTx} ↗</a>}
+                  {!rated && (snapshot?.demo || output.reviewMode==='hcs') && (['accept','reject'] as const).map(verdict=>
+                    <Button key={verdict} disabled={busy} onClick={()=>void runAction(async()=>{
+                      const live = output.reviewMode==='hcs';
+                      const receipt = await api<{txId?:string;sequence?:string}>('rate',{id:output.id,verdict,...(live && {publish:'hcs'})});
+                      if (live && (!receipt.txId || !receipt.sequence)) throw Error('No confirmed HCS receipt.');
+                      setOutput({...output,reviewTx:receipt.txId});setRated(true);await refresh();
+                    })}>{verdict==='accept'?'Accept':'Reject'}{snapshot?.demo?'':' · publish on HCS'}</Button>)}
                 </div>
               </div>
             )}

@@ -69,29 +69,29 @@ against the actual Sepolia contracts with
 `forge test --root packages/registrar --use "$(command -v solc)" --fork-url "$SEPOLIA_RPC_URL"`.
 Fork tests simulate the operator grant; they never broadcast.
 
-### Sepolia reputation
+### ENS identity and HCS reputation
 
-ENSv2 supplies the normalized name and its namehash, not a native review score.
-`HireProsRatings` stores positive and negative counts under the namehash. Anyone
-can read `ratings(namehash)` without a HirePros session. The public dashboard
-reads it directly; live registry routing caches chain counts for 15 seconds.
-Unreachable or undeployed is not a zero-review score. Sandbox ratings remain local.
+ENSv2 on Sepolia is the routing authority, not a ratings database: the registry
+resolves the live name and the owner's endpoint, skills and Hedera payout record
+before accepting a maker's quote. Show judges the ENS record, then the matching
+maker and payout in a bid. A conflicting paid quote is refused.
 
-Add `HIREPROS_RATINGS_ATTESTOR_KEY` to the registry's secret environment. It must
-match the public attestor in `packages/contracts/ratings.ts`; this dedicated
-unfunded key signs only completed-job receipts. Back it up outside the repository.
-The operator can attest fabricated jobs if compromised; there is no onchain proof
-of AI execution or Sybil resistance. No old SQLite votes are imported. The
-registry keeps unredeemed review invitations in the private Postgres schema.
+Set `HEDERA_AUDIT_ACCOUNT` (funded testnet account), `HEDERA_AUDIT_KEY`
+(matching DER private key, server secret only) and `HEDERA_HCS_TOPIC` (a
+persistent topic ID). Use a submit-key-protected topic with the payer's key.
+`/api/ratings-config` reports configuration, not proof of funds or permission.
+No Sepolia review contract, ETH or attestor key is required. Keep the ENS RPC.
 
-In Overview → Onchain agent reputation, use a funded Sepolia wallet to deploy
-the deterministic contract once. No ENS grants or changes to the makers are
-required. For a new completed job open the extension wallet → Task activity →
-Review on Sepolia (or use the console's completion panel). The private invitation
-binds to the first Sepolia wallet that redeems it, not the Hedera payer; keep it
-private. Only that wallet can submit the verdict and a job cannot vote twice.
-The public log contains the wallet address, node, job hash and verdict, not page
-contents. Rotating a compromised attestor requires a new contract/version.
+Complete a new job and choose **Accept / Reject · publish on HCS**. Verify the
+HashScan transaction, topic and sequence. Each `hirepros.review.v1` message
+contains the ENS name, namehash, ENS chain ID, hashed job ID and verdict. No
+task text, page contents or receipt token is published. Postgres indexes
+confirmed receipts for rankings; historical local votes are not HCS reviews.
+HCS proves publication and ordering, not a buyer signature or work quality.
+The registry authorizes the requester and sponsors up to 100 new reviews per
+24 hours with a 1 HBAR transaction fee ceiling. Retries reconcile the original
+transaction without publishing a second message. If delivery remains uncertain,
+investigate that ID; no rating is counted until consensus is verified.
 
 ## 2. Landing on Vercel
 

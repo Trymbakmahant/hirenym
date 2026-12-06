@@ -10,7 +10,8 @@ import { documentInfo, maxDocumentBytes } from '../../packages/contracts/documen
 import { extractDocument } from './document.js';
 import { discoverAgents, resolveAgent, sepoliaClient, taskAgent } from '../../sponsors/ensv2.js';
 import { openRegistryDb, PgDirectory } from './postgres.js';
-import { chainListings, reviewReceipts } from './ratings.js';
+import { publishHcsReview, reviewConfig } from './hcs-reviews.js';
+import { reconcileLedger } from './earnings.js';
 import { dispatch, probeAgent, requestQuote } from './dispatch.js';
 import { hederaPriceDisplay, hederaRequirementValid, hederaAudit, hederaAuditTopicConfigured } from '../../sponsors/hedera.js';
 
@@ -31,7 +32,6 @@ async function sandbox() {
 }
 const liveDirectory = demo ? undefined : new PgDirectory(await openRegistryDb());
 const directory = liveDirectory ?? await sandbox();
-const reviews = reviewReceipts(liveDirectory, demo ? undefined : process.env.HIREPROS_RATINGS_ATTESTOR_KEY);
 const webDir = resolve('landing/out');
 const assetsDir = resolve(webDir, '_next/static');
 const pages = new Map([['/', 'index.html'], ['/dashboard', 'dashboard.html'], ['/privacy', 'privacy.html']]);
@@ -45,8 +45,8 @@ const mimeTypes: Record<string, string> = {
 };
 const live = async (name: unknown) => taskAgent(await resolveAgent(name));
 const bidKey = randomBytes(32);
-const rateSecret = process.env.HIREPROS_RATINGS_ATTESTOR_KEY || process.env.DATABASE_URL
-  ? createHash('sha256').update(String(process.env.HIREPROS_RATINGS_ATTESTOR_KEY || process.env.DATABASE_URL)).digest()
+const rateSecret = process.env.DATABASE_URL
+  ? createHash('sha256').update(process.env.DATABASE_URL).digest()
   : bidKey;
 const issueRateToken = (ownerId: string, runId: string) =>
   `${ownerId}.${createHmac('sha256', rateSecret).update(`${ownerId}:${runId}`).digest('hex')}`;
@@ -89,7 +89,7 @@ createServer(async (req, res) => {
         return createReadStream(file).on('error', () => res.destroy()).pipe(res);
       }
     }
-    if (path === '/api/ratings-config' && req.method === 'GET') return reply(200, {signingEnabled:reviews.enabled});
+    if (path === '/api/ratings-config' && req.method === 'GET') return reply(200, {network:'hedera:testnet',enabled:!demo && !!reviewConfig(),topic:reviewConfig()?.topic});
     let owner = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9-]{36})(?:;|$)/)?.[1];
     if (!owner) {
       owner = randomUUID();
@@ -101,7 +101,7 @@ createServer(async (req, res) => {
         'Access-Control-Allow-Headers': 'Content-Type' });
       return res.end();
     }
-    const listings = async () => demo ? directory.list(owner!) : chainListings(await directory.list(owner!));
+    const listings = async () => directory.list(owner!);
     if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: await listings() });
     if (path === '/api/parent-config' && req.method === 'GET') {
       // The operator's ENSv2 parent configuration, written by scripts/ens-setup.ts.
@@ -162,7 +162,8 @@ createServer(async (req, res) => {
     }
     if (path === '/api/analytics' && req.method === 'GET') {
       const agents = await listings();
-      const ledger = await directory.listLedger();
+      const stored = await directory.listLedger();
+      const ledger = demo ? stored : await reconcileLedger(stored,agents);
       return reply(200, {
         demo,
         localAgents,
@@ -194,11 +195,6 @@ createServer(async (req, res) => {
       chunks.push(chunk);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (path === '/api/review-receipt') {
-      if (demo || typeof body.secret !== 'string' || !/^[0-9a-f]{64}$/.test(body.secret) || !isAddress(body.buyer))
-        return reply(400,{error:'A completed job receipt and Sepolia wallet are required.'});
-      return reply(200, await reviews.redeem(body.secret,getAddress(body.buyer)));
-    }
     if (path === '/api/register') {
       if (Object.keys(body).join() !== 'name') return reply(400, { error: 'Submit only an ENS name.' });
       if (demo) return reply(409, { error: 'Sandbox is isolated. Use live mode to register an ENS name.' });
@@ -255,19 +251,16 @@ createServer(async (req, res) => {
       await directory.manage(owner, body.name, body.enabled);
       return reply(200, { ok: true });
     }
-    if (path === '/api/rate') {
-      if (!demo) return reply(409,{error:'Use your completed-job receipt to publish a Sepolia review.'});
-      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !await directory.rate(owner, body.id, body.verdict)) {
-        return reply(409, { error: 'Feedback not available for this job.' });
-      }
-      return reply(200, { ok: true });
-    }
-    if (path === '/api/ext/rate') {
-      // A verdict on the requester's run is separate from the public Sepolia rating.
+    if (path === '/api/rate' || path === '/api/ext/rate' || path === '/api/ext/hcs-review') {
       if (typeof body.id !== 'string' || !['accept', 'reject'].includes(body.verdict)) {
         return reply(400, { error: 'Feedback not available for this job.' });
       }
       const runOwner = (typeof body.rateToken === 'string' && verifyRateToken(body.rateToken, body.id)) || owner;
+      if (!liveDirectory && path === '/api/ext/hcs-review') return reply(409,{error:'HCS reviews require the live registry, not a sandbox.'});
+      if (liveDirectory) {
+        if (body.publish !== 'hcs') return reply(409,{error:'Update HirePros to publish a public HCS review.'});
+        return reply(200,await publishHcsReview(liveDirectory,runOwner,body.id,body.verdict));
+      }
       if (!await directory.rate(runOwner, body.id, body.verdict)) {
         return reply(409, { error: 'Feedback already recorded or job expired.' });
       }
@@ -329,6 +322,7 @@ createServer(async (req, res) => {
       // display price from the payload's accepted requirement and demands it match the
       // ticketed quote exactly, so a tampered payment can never bind a different price.
       let payment: Record<string, unknown> | undefined;
+      let quotedAmount: string | undefined;
       if (body.quote !== 'Free / request') {
         const accepted = (body.payment as { accepted?: unknown } | undefined)?.accepted;
         if (!current.payTo || !hederaRequirementValid(accepted, current.payTo)
@@ -336,16 +330,19 @@ createServer(async (req, res) => {
           return reply(402, { error: 'This bid requires a matching testnet payment. Nothing was sent or settled.' });
         }
         payment = body.payment as Record<string, unknown>;
+        quotedAmount = (accepted as {amount:string}).amount;
       }
       const sourceText = doc ? await extractDocument(doc, body.documentData) : undefined;
       const started = Date.now();
       const output = await dispatch(current, body.task, page, image, sourceText, payment,
         doc ? { format: doc.format, bytes: doc.bytes } : undefined, skill);
       const id = await directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
-      if (payment && output.payment) {
-        const entry = await directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: output.payment.amount ?? '0',
+      if (quotedAmount && output.payment) {
+        // Exact x402 requirements were matched to the signed quote before dispatch.
+        output.payment.amount = quotedAmount;
+        const entry = await directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: quotedAmount,
           counterparty: output.payment.payer || 'unknown payer', purpose: `Paid ${skill} run via extension`, txId: output.payment.transaction });
-        if (entry) void hederaAudit({ jobId: id, direction: 'revenue', amountTinybars: output.payment.amount ?? '0',
+        if (entry) void hederaAudit({ jobId: id, direction: 'revenue', amountTinybars: quotedAmount,
           counterparty: output.payment.payer || 'unknown', txId: output.payment.transaction });
       }
       if (payment && output.inputCost) {
@@ -354,7 +351,7 @@ createServer(async (req, res) => {
         if (entry) void hederaAudit({ jobId: id, direction: 'cost', amountTinybars: output.inputCost.amount,
           counterparty: output.inputCost.supplier, txId: output.inputCost.txId });
       }
-      return reply(200, { ...output, id, rateToken: issueRateToken(owner, id), reviewSecret:await reviews.issue(id,current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
+      return reply(200, { ...output, id, rateToken: issueRateToken(owner, id), reviewMode:demo?'sandbox':'hcs', name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
@@ -373,7 +370,7 @@ createServer(async (req, res) => {
     const started = Date.now();
     const output = await dispatch(current, body.task, undefined, undefined, undefined, undefined, undefined, skill);
     const id = await directory.record(owner, current.name, { channel: 'console', latencyMs: Date.now() - started });
-    return reply(200, { ...output, id, reviewSecret:await reviews.issue(id,current.name) });
+    return reply(200, { ...output, id, reviewMode:demo?'sandbox':'hcs' });
   } catch (e) {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });

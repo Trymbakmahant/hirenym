@@ -30,14 +30,15 @@ function allowedDemo(agent: Agent) {
 }
 export type Quote = { quote: string; requirements?: ReturnType<typeof inspectHederaChallenge>['requirements'] };
 type Bid = Quote | { error: string };
-export async function requestQuote(agent: Agent, brief: string): Promise<Bid> {
+// Hosted makers can sleep between jobs; give a buyer's quote time to wake them.
+export async function requestQuote(agent: Agent, brief: string, timeoutMs = 90_000): Promise<Bid> {
   try {
     const url = new URL(agent.endpoint);
     if (agent.demo && !allowedDemo(agent)) return { error: 'unknown local maker' };
     const target = agent.demo ? { hostname: url.hostname, port: url.port } : await destination(agent.endpoint);
     return await new Promise<Bid>((resolve, reject) => {
       const req = (agent.demo ? loopbackRequest : request)({ ...target, path: `${url.pathname.replace(/\/$/, '')}/quote`,
-        method: 'POST', agent: false, signal: AbortSignal.timeout(4000),
+        method: 'POST', agent: false, signal: AbortSignal.timeout(timeoutMs),
         headers: { Host: url.host, 'Content-Type': 'application/json' } }, res => {
         // Mutual verification: a live maker must declare the exact ENS name it serves,
         // so records copied onto another name cannot redirect traffic or reputation.
@@ -62,11 +63,14 @@ export async function requestQuote(agent: Agent, brief: string): Promise<Bid> {
       req.on('error', reject);
       req.end(brief);
     });
-  } catch { return { error: 'maker unreachable or quote timed out' }; }
+  } catch (error) {
+    return {error: error instanceof Error && error.name === 'AbortError'
+      ? `quote timed out after ${timeoutMs / 1000}s` : 'maker unreachable'};
+  }
 }
 export async function probeAgent(agent: Agent): Promise<HealthCheck> {
   const started = Date.now();
-  const bid = await requestQuote(agent, JSON.stringify({ maker: agent.name, task: 'Health check', skill: agent.skill, fieldCount: 0 }));
+  const bid = await requestQuote(agent, JSON.stringify({ maker: agent.name, task: 'Health check', skill: agent.skill, fieldCount: 0 }), 4_000);
   const latencyMs = Date.now() - started;
   if ('error' in bid) {
     return {

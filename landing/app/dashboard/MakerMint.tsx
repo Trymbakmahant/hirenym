@@ -35,7 +35,8 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
   const [parent, setParent] = useState<ParentConfig>();
   const [label, setLabel] = useState('');
   const [skills, setSkills] = useState<string[]>(['notes']);
-  const [endpoint, setEndpoint] = useState('');
+  const [endpointInput, setEndpoint] = useState('');
+  const endpoint = endpointInput.trim();
   const [taskPath, setTaskPath] = useState('/task');
   const [payTo, setPayTo] = useState('');
   const [baseTinybars, setBaseTinybars] = useState('');
@@ -228,7 +229,8 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
           </Field>
           <Field name="endpoint">
             <FieldLabel>Your agent’s public HTTPS address</FieldLabel>
-            <Input value={endpoint} onValueChange={setEndpoint} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            <Input value={endpointInput} onValueChange={setEndpoint} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            {endpoint && !endpointValid && <span className="warn-text">Enter a public HTTPS address with no spaces inside the URL.</span>}
           </Field>
           <Field name="taskPath">
             <FieldLabel>Task path</FieldLabel>

@@ -25,7 +25,7 @@ export type TaskEntry = {
   amount: string;
   txId?: string;
   verdict?: 'accept' | 'reject';
-  reviewUrl?: string;
+  hcsTxId?: string;
 };
 
 type WalletStore = {
@@ -118,7 +118,7 @@ async function saveWallet(key: PrivateKey, passcode: string, identity: { walletA
 export async function walletForget() {
   await sessionKey();
   await walletLock();
-  await chrome.storage.local.remove([...keys]);
+  await chrome.storage.local.remove([...keys,'walletSepoliaAddress']);
   return walletStatus();
 }
 
@@ -202,7 +202,8 @@ export async function walletBalance() {
   if (res.status === 404 && !s.walletAccount && s.walletAlias) return { tinybars: '0' };
   if (!res.ok) throw Error('Mirror node unavailable.');
   const data = await res.json() as { account?: string; balance?: { balance?: number } };
-  if (!s.walletAccount && data.account && accountFormat.test(data.account)) await chrome.storage.local.set({ walletAccount: data.account });
+  const resolvedAccount = s.walletAccount || (data.account && accountFormat.test(data.account) ? data.account : undefined);
+  if (!s.walletAccount && resolvedAccount) await chrome.storage.local.set({ walletAccount: resolvedAccount });
   if (!Number.isSafeInteger(data.balance?.balance)) throw Error('Mirror balance unavailable.');
   return { tinybars: String(data.balance!.balance), accountId: data.account };
 }
@@ -241,14 +242,14 @@ export async function rememberTask(identity: string, entry: TaskEntry) {
   await chrome.storage.local.set({ walletTasks: [entry, ...tasks] });
 }
 
-export async function markTaskVerdict(id: string, verdict: 'accept' | 'reject') {
+export async function markTaskVerdict(id: string, verdict: 'accept' | 'reject', hcsTxId?:string) {
   const s = await store();
   if (!s.walletVault || !s.walletTasks?.length) return;
   let changed = false;
   const walletTasks = s.walletTasks.map(task => {
-    if (task.id !== id || task.verdict === verdict) return task;
+    if (task.id !== id || (task.verdict === verdict && task.hcsTxId===hcsTxId)) return task;
     changed = true;
-    return { ...task, verdict };
+    return { ...task, verdict, ...(hcsTxId && {hcsTxId}) };
   });
   if (changed) await chrome.storage.local.set({ walletTasks });
 }

@@ -17,6 +17,7 @@ function tiny(v: string) {
   if (!m) throw Error('Use a positive HBAR amount with up to eight decimal places.');
   return String(BigInt(m[1])*100000000n+BigInt((m[2] || '').padEnd(8,'0')));
 }
+const ADDRESS_RE = /^(0\.0\.[1-9]\d{0,18}|0x[a-fA-F0-9]{40})$/;
 async function wallet<T>(op:string, fields:Record<string,unknown> = {}):Promise<T> {
   const r = await chrome.runtime.sendMessage({kind:'wallet',op,...fields});
   if (!r || r.error) throw Error(r?.error || 'Wallet unavailable.');
@@ -75,10 +76,11 @@ function Popup() {
     <label>{label}<input type="password" autoComplete="off" autoFocus={autoFocus} value={pass} onChange={e=>setPass(e.target.value)} required /></label>
   );
   const back = <button type="button" className="quiet" onClick={()=>go('home')}>Back to wallet</button>;
-  const button = (text:string,action:()=>Promise<void>,style='primary',submit=false) => (
-    <button type={submit ? 'submit' : 'button'} className={style} disabled={busy} onClick={submit ? undefined : ()=>void act(action)}>{text}</button>
+  const button = (text:string,action:()=>Promise<void>,style='primary',submit=false,off=false) => (
+    <button type={submit ? 'submit' : 'button'} className={style} disabled={busy||off} onClick={submit ? undefined : ()=>void act(action)}>{text}</button>
   );
   const tasks = s?.tasks || [];
+  const recipientCheck = !recipient.trim() ? '' : ADDRESS_RE.test(recipient.trim()) ? 'ok' : 'bad';
   const canOpenSettings = Boolean(s?.configured && s.unlocked);
   const inSettings = view === 'settings' || view === 'backup';
   return <main><header><b className="brand"><span className="mark">H</span> HirePros</b><div className="hd-right"><small className="tag">HEDERA TESTNET</small>{canOpenSettings && (
@@ -122,7 +124,7 @@ function Popup() {
       )}
     </> : !s.unlocked ? (
       <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{await wallet('unlock',{passcode:pass});go('home');await refresh();void readBalance();});}}>
-        <small>VAULT / LOCKED</small><h1>Welcome back.</h1><p>Unlock for 15 minutes. Each agent payment still needs your approval.</p>{password('Wallet passcode', true)}
+        <small>VAULT / LOCKED</small><h1>Welcome back.</h1>{password('Wallet passcode', true)}
         {button('Unlock wallet',async()=>{},'primary',true)}
         {bound && button('Unlock with passkey',async()=>{await wallet('unlock',{passcode:await usePasskey()});go('home');await refresh();void readBalance();},'secondary')}
       </form>
@@ -135,11 +137,12 @@ function Popup() {
       </form>
     ) : view==='receive' ? <>
       <small>INBOUND / TESTNET ONLY</small><h1>Receive HBAR.</h1><p>{s.accountId?'Send only testnet HBAR to this wallet.':'Send testnet HBAR to this EVM address to activate the account. After funding, refresh the balance for your numeric account ID.'}</p>
-      <code>{id}</code>{button('Copy receive address',async()=>{await navigator.clipboard.writeText(id);setMessage('Address copied.');})}{back}
+      <code>{id}</code>{button('Copy Hedera address',async()=>{await navigator.clipboard.writeText(id);setMessage('Hedera address copied.');})}{back}
     </> : view==='send' || view==='review' ? (
       <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{
         if (view === 'send') {
-          if(!/^(0\.0\.[1-9]\d{0,18}|0x[a-fA-F0-9]{40})$/.test(recipient.trim()) || BigInt(tiny(amount))<=0n) throw Error('Check recipient and amount.');
+          if(!ADDRESS_RE.test(recipient.trim())) throw Error('Enter a valid testnet recipient: 0.0.xxxxx or a 0x EVM address.');
+          if(BigInt(tiny(amount))<=0n) throw Error('Enter a positive HBAR amount.');
           go('review'); return;
         }
         const tx=await wallet<string>('send',{recipient:recipient.trim(),amount:tiny(amount),passcode:pass});
@@ -147,8 +150,9 @@ function Popup() {
       });}}>
         <small>OUTBOUND / HBAR</small><h1>{view==='send'?'Send funds.':'Confirm transfer.'}</h1>
         {view==='send'? <><label>Testnet recipient<input value={recipient} onChange={e=>setRecipient(e.target.value)} placeholder="0.0.12345 or 0x…" required /></label>
+          {recipientCheck && <small className={`field-check ${recipientCheck}`}>{recipientCheck==='ok' ? 'Valid testnet address.' : 'Not a valid address — use 0.0.xxxxx or a 0x EVM address.'}</small>}
           <label>Amount in HBAR<input inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0.00" required /></label>
-          {button('Review transfer',async()=>{},'primary',true)}</> :
+          {button('Review transfer',async()=>{},'primary',true,recipientCheck==='bad')}</> :
           <><h2>{hbar(tiny(amount))} HBAR</h2><code>{recipient.trim()}</code><p>Hedera testnet only. Network fee extra (maximum 1 HBAR). Transfers cannot be reversed.</p>{password('Wallet passcode', true)}
           {button('Confirm and send',async()=>{},'primary',true)}</>}{back}
       </form>
@@ -203,8 +207,23 @@ function Popup() {
       <section className="activity"><small>USAGE / THIS DEVICE</small><h2>Task activity</h2>
         <p>{tasks.length} completed · {hbar(String(tasks.reduce((n,t)=>n+BigInt(t.amount),0n)))} HBAR paid in x402</p>
         {!tasks.length?<p className="empty">No tasks yet. Open the field bot on a webpage to hire your first agent.</p>:
-          tasks.slice(0,count).map(t=><article key={t.id}><div><strong>{t.skill}</strong><small>{t.agent}</small>
-            {t.reviewUrl && <button onClick={()=>void chrome.tabs.create({url:t.reviewUrl})}>Review on Sepolia</button>}</div><div>{t.amount==='0'?'Free':`${hbar(t.amount)} HBAR`}<small>{new Date(t.t).toLocaleDateString()}</small></div></article>)}
+          tasks.slice(0,count).map(t=><article key={t.id} className="task-card">
+            <div className="task-head">
+              <div><strong>{t.skill}</strong><small>{t.agent}</small></div>
+              <div className="task-right">{t.amount==='0'?'Free':`${hbar(t.amount)} HBAR`}<small>{new Date(t.t).toLocaleDateString()}</small></div>
+            </div>
+            {(t.txId || t.verdict || t.hcsTxId) && (
+              <div className="task-links">
+                {t.verdict && <span className={`verdict-tag ${t.verdict}`}>{t.verdict === 'accept' ? 'Accepted ✓' : 'Rejected ✕'}</span>}
+                {t.txId && (
+                  <button type="button" className="tx-btn" title={t.txId} onClick={()=>void chrome.tabs.create({url:`https://hashscan.io/testnet/transaction/${encodeURIComponent(t.txId!)}`})}>
+                    {`Tx: ${t.txId} ↗`}
+                  </button>
+                )}
+                {t.hcsTxId && <button type="button" className="tx-btn" onClick={()=>void chrome.tabs.create({url:`https://hashscan.io/testnet/transaction/${encodeURIComponent(t.hcsTxId!)}`})}>HCS review ↗</button>}
+              </div>
+            )}
+          </article>)}
         {count<tasks.length && <button onClick={()=>setCount(count+10)}>Show more tasks</button>}</section>
     </>}
     </fieldset>{busy && <p role="status">Working…</p>}{error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}

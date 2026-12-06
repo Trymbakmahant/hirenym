@@ -38,7 +38,9 @@ const defaults: Record<Skill, string> = {
       fieldset{margin:10px 0 0;border:1px solid #9db3a4;border-radius:8px;padding:6px}
       fieldset label{display:block;cursor:pointer;padding:6px;overflow-wrap:anywhere}fieldset label:has(:checked){background:#eef5dc}
       fieldset small{display:block;margin-left:24px}
-      .err{white-space:pre-wrap}.res{white-space:pre-wrap;background:#fff;border:1px solid #d8dfd2;border-radius:8px;padding:10px;max-height:240px;overflow:auto;font-size:13px}
+      .err{margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid #9db3a4;background:#eef5dc;color:#1c352c;font:12px/1.45 Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+      .err[data-tone="error"]{background:#f8e4d8;border-color:#c27863;color:#7b321a}
+      .res{white-space:pre-wrap;background:#fff;border:1px solid #d8dfd2;border-radius:8px;padding:10px;max-height:240px;overflow:auto;font-size:13px}
       .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
       .tool{border-top:1px solid #d8dfd2;margin-top:12px;padding-top:10px}.tool summary{cursor:pointer;font-weight:bold}
       .tool h3{font:inherit;font-weight:bold;margin:8px 0}.tool input[type=file]{width:100%;margin:8px 0}
@@ -99,9 +101,12 @@ const defaults: Record<Skill, string> = {
         </details>
         </div>
         <div class="pane-main">
-          <div class="resp-head"><span>AGENT RESPONSE</span><span class="meta" data-paid></span></div>
+          <div class="resp-head"><span>AGENT RESPONSE</span></div>
           <section data-tool="fill_form" aria-label="Fill form"><h3 data-fill-heading hidden>Fill form</h3><div class="res" data-res hidden></div><div class="pane-empty">Run an agent to inspect its response here.</div></section>
           <div class="err" data-err role="status"></div>
+          <div class="meta" data-review-receipt></div>
+          <div class="meta" data-paid></div>
+          <button type="button" data-refresh-page hidden>Refresh page</button>
           <div class="row" data-actions hidden>
             <button data-run disabled>Run task</button><button data-apply disabled>Apply to page</button>
             <button data-accept class="alt" disabled>Accept</button><button data-reject class="alt" disabled>Reject</button>
@@ -170,7 +175,21 @@ const defaults: Record<Skill, string> = {
   let busy = false, applied = false, rated = false, websiteRequest: string | undefined;
   let uploadTargets: ThumbnailTarget[] = [], uploadTarget: ThumbnailTarget | undefined;
   let thumbnailFile: File | undefined, preparingThumbnail = false, thumbnailApplied = false, thumbnailVersion = 0;
-  const setErr = (message: string) => { q('[data-err]').textContent = message; };
+  const refreshPage = q<HTMLButtonElement>('[data-refresh-page]');
+  refreshPage.onclick = () => location.reload();
+  const setErr = (message: string, tone: 'info' | 'error' = 'info') => {
+    const el = q('[data-err]');
+    if (tone === 'error' && (/extension context invalidated/i.test(message) || !globalThis.chrome?.runtime?.id)) {
+      message = 'Refresh this page, then reopen HirePros to reconnect.';
+      if (busy && route?.paymentRequirements && !run) message += ' If you approved a payment, check your wallet activity before trying again.';
+      tone = 'info';
+      refreshPage.hidden = false;
+    } else {
+      refreshPage.hidden = true;
+    }
+    el.textContent = message;
+    el.dataset.tone = tone;
+  };
   const thumbnailStatus = (message: string) => { q('[data-thumbnail-status]').textContent = message; };
   function updateThumbnail() {
     q<HTMLButtonElement>('[data-thumbnail-apply]').disabled = preparingThumbnail || !thumbnailFile || !uploadTarget || thumbnailApplied;
@@ -279,8 +298,10 @@ const defaults: Record<Skill, string> = {
     reviewedDocument = undefined;
     route = undefined; run = undefined; applied = false; rated = false;
     q('[data-accept]').textContent = 'Accept'; q('[data-reject]').textContent = 'Reject';
-    hidePayment(); q('[data-paid]').replaceChildren();
+    hidePayment(); q('[data-paid]').replaceChildren(); q('[data-review-receipt]').replaceChildren();
     q('[data-offers]').hidden = true; q('[data-list]').replaceChildren();
+    q('[data-accept]').textContent = 'Accept';
+    q('[data-reject]').textContent = 'Reject';
     resEl.hidden = true; q('[data-fill-heading]').hidden = true; metaEl.textContent = ''; setErr(''); updateActions(); showDescriptions();
   }
   function scan() {
@@ -320,10 +341,10 @@ const defaults: Record<Skill, string> = {
     const box = q('[data-paid]');
     box.replaceChildren();
     const link = document.createElement('a');
-    link.href = `https://hashscan.io/testnet/transaction/${payment.transaction}`;
+    link.href = `https://hashscan.io/testnet/transaction/${encodeURIComponent(payment.transaction)}`;
     link.target = '_blank'; link.rel = 'noreferrer';
-    link.textContent = `${payment.transaction} · HashScan ↗`;
-    box.append(document.createTextNode(`Paid${payment.amount ? ` ${hbarAmount(payment.amount)} HBAR` : ''} · settled on ${payment.network}: `), link);
+    link.textContent = 'View payment on HashScan ↗'; link.title = payment.transaction;
+    box.append(document.createTextNode(`Paid${payment.amount ? ` ${hbarAmount(payment.amount)} HBAR` : ''} · `), link);
   }
   function toggle(show: boolean) {
     wrapEl.hidden = !show;
@@ -400,13 +421,13 @@ const defaults: Record<Skill, string> = {
         const label = document.createElement('label'), radio = document.createElement('input'), detail = document.createElement('small');
         radio.type = 'radio'; radio.name = 'agent-offer'; radio.checked = i === 0;
         const votes = candidate.accepted + candidate.rejected;
-        detail.textContent = `${candidate.ratingSource === 'unavailable' ? 'Onchain rating unavailable' : votes ? `${candidate.accepted}/${votes} positive${candidate.ratingSource ? ' on Sepolia' : ' (registry)'}` : 'Not rated yet'} · ${candidate.quote}`;
+        detail.textContent = `${candidate.ratingSource === 'unavailable' ? 'Onchain rating unavailable' : votes ? `${candidate.accepted}/${votes} positive (${candidate.ratingSource ?? 'registry'})` : 'Not rated yet'} · ${candidate.quote}`;
         radio.onchange = () => { route = candidate; destination(candidate); };
         label.append(radio, ` ${i + 1}. ${candidate.name}`, detail);
         q('[data-list]').append(label);
       });
       q('[data-offers]').hidden = false;
-    } catch (error) { route = undefined; setErr(error instanceof Error ? error.message : 'Route failed.'); }
+    } catch (error) { route = undefined; setErr(error instanceof Error ? error.message : 'Route failed.', 'error'); }
     finally { busy = false; updateActions(); }
   };
   q('[data-run]').onclick = async () => {
@@ -430,7 +451,11 @@ const defaults: Record<Skill, string> = {
       output.fills = validateFills(output.fills ?? [], snapshot.page);
       output.image = parseImageArtifact(output.image);
       run = output;
-      if (output.payment) paintReceipt(output.payment);
+      if (run.reviewMode!=='sandbox') {
+        q('[data-accept]').textContent='Accept · publish on HCS';
+        q('[data-reject]').textContent='Reject · publish on HCS';
+      }
+      if (output.payment?.transaction) paintReceipt(output.payment);
       showDescriptions();
       resEl.textContent = output.fills.length ? output.fills.map(fill => {
         const field = snapshot!.page.fields.find(field => field.id === fill.fieldId)!;
@@ -449,7 +474,7 @@ const defaults: Record<Skill, string> = {
         : output.skill === 'notes' ? 'Notes ready. Read or copy them here; the page has not changed.'
         : output.image ? 'Image ready in Upload thumbnail. Preview it, then upload or save it.'
         : 'The agent proposed no field changes. You can copy its result or try another task.');
-    } catch (error) { setErr(error instanceof Error ? error.message : 'Run failed.'); }
+    } catch (error) { setErr(error instanceof Error ? error.message : 'Run failed.', 'error'); }
     finally { busy = false; updateActions(); }
   };
   q('[data-apply]').onclick = () => {
@@ -467,13 +492,24 @@ const defaults: Record<Skill, string> = {
   for (const verdict of ['accept', 'reject'] as const) {
     q(`[data-${verdict}]`).onclick = async () => {
       if (!run || rated || busy) return;
-      busy = true; updateActions(); setErr('Saving feedback…');
+      // Older runs lack reviewMode. Only the HCS-specific endpoint is safe to
+      // try: old registries accept /rate but store a local verdict instead.
+      const live = run.reviewMode!=='sandbox';
+      busy = true; updateActions(); setErr(live?'Publishing public review on Hedera testnet…':'Saving sandbox feedback…');
       try {
-        await post('rate', { id: run.id, verdict, rateToken: run.rateToken }); rated = true;
+        const receipt = await post<{txId?:string;sequence?:string}>(live?'hcs-review':'rate', { id: run.id, verdict, rateToken: run.rateToken, ...(live && {publish:'hcs'}) });
+        if (live && (!receipt.txId || !receipt.sequence)) throw Error('No HCS receipt. Rating not confirmed.');
+        rated = true;
         const label = verdict === 'accept' ? 'Accepted' : 'Rejected';
         q(`[data-${verdict}]`).textContent = label;
-        setErr(`${label} — feedback saved for this job.${run.onchainReview ? ' A public Sepolia review is optional in Wallet → Task activity.' : ''}`);
-      } catch (error) { setErr(error instanceof Error ? error.message : 'Rating failed.'); }
+        setErr(live?`${label} — HCS message #${receipt.sequence} confirmed. `:`${label} — sandbox feedback only.`);
+        if (live) {
+          const link=document.createElement('a');
+          link.href=`https://hashscan.io/testnet/transaction/${encodeURIComponent(receipt.txId!)}`;
+          link.textContent=`View review on HashScan ↗`; link.title=receipt.txId!; link.target='_blank'; link.rel='noopener noreferrer';
+          q('[data-review-receipt]').replaceChildren(link);
+        }
+      } catch (error) { setErr(error instanceof Error ? error.message : 'Rating failed.', 'error'); }
       finally { busy = false; updateActions(); }
     };
   }
