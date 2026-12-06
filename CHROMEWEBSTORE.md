@@ -114,7 +114,7 @@ Allows the background extension service to send user-approved task briefs and qu
 
 ### Privacy Policy URL [REQUIRED]
 Served at `/privacy` by the [Next.js privacy route](landing/app/privacy/page.tsx):
-- **Live URL to paste in Chrome Web Store:** `https://hirepros-sooty.vercel.app/privacy`
+- **Live URL to paste in Chrome Web Store:** `https://hirenym.onrender.com/privacy`
 - Markdown source: [docs/privacy-policy.md](docs/privacy-policy.md)
 
 ---

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import type { Agent, LedgerEntry, Listing, RunRecord } from '../../packages/contracts/tasks.js';
 import type { NewLedgerEntry, RunMeta } from './directory.js';
-import type { Hex } from 'viem';
 
 export async function openRegistryDb(url = process.env.DATABASE_URL) {
   if (!url) throw Error('Live registry requires DATABASE_URL (Supabase Postgres session-pooler connection string).');
@@ -70,14 +69,6 @@ export class PgDirectory {
     const rows=await this.sql`SELECT * FROM hirepros.ledger ORDER BY created_at DESC,id DESC LIMIT ${limit}`;
     return rows.map(r=>({id:r.id,createdAt:Number(r.created_at),direction:r.direction,agentName:r.agent_name,amountTinybars:r.amount_tinybars,
       asset:r.asset,network:r.network,counterparty:r.counterparty,purpose:r.purpose,txId:r.tx_id}));
-  }
-  async insertReceipt(hash:string,job:Hex,name:string) {
-    await this.sql`INSERT INTO hirepros.review_receipts(secret_hash,job,name) VALUES(${hash},${job},${name})`;
-  }
-  async bindReceipt(hash:string,buyer:string) {
-    const [row]=await this.sql<{job:Hex;name:string}[]>`UPDATE hirepros.review_receipts SET buyer=${buyer}
-      WHERE secret_hash=${hash} AND (buyer IS NULL OR buyer=${buyer}) RETURNING job,name`;
-    return row;
   }
   async reserveHcsReview(owner:string,id:string,verdict:'accept'|'reject',topic:string,makeId:()=>string) {
     return this.sql.begin(async tx=>{

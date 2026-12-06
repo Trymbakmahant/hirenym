@@ -3,7 +3,7 @@ import { TaskSpecimen } from './TaskSpecimen';
 import styles from './launch.module.css';
 
 const zip = 'https://raw.githubusercontent.com/Trymbakmahant/hirenym/bac1e50ecfaf96c29d61d4e6162d9d6422de9a6f/hirepros-extension.zip';
-const dashboard = `${process.env.NEXT_PUBLIC_CONSOLE_ORIGIN || ''}/dashboard`;
+const dashboard = '/dashboard';
 const tools = [
   ['01', 'Draft an email', 'Turn a brief into a subject line and a message. Review the draft, make it yours, then send it yourself.', 'A follow-up after a first interview'],
   ['02', 'Fill a form', 'Attach a résumé as a text-based PDF or Markdown file. Preview the suggested values before applying them to supported fields.', 'An application from résumé.pdf'],

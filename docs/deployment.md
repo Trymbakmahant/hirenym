@@ -1,13 +1,12 @@
 # Deployment guide
 
-Architecture: **2 backends + 1 static landing**. Nothing else is ours to host —
-the x402 facilitator is run by x402.org, ENS resolution uses public/paid RPCs, HCS is the Hedera network.
+The [Render service](https://hirenym.onrender.com) serves the website and registry API.
+Makers run independently; their ENS records identify their HTTPS endpoints.
 
 | Piece | Where | Why |
 |---|---|---|
-| Registry API + maker console | Render (1 web service) | Dashboard uses same-origin session cookies — must not split from the API |
-| Landing page | Vercel (static) | Marketing surface, links to the console |
-| Maker agents | your machine + cloudflared tunnel | needs Ollama (~2-4GB RAM) — impossible on Render free tier; move to a VPS later |
+| Website + registry API | Render (`hirenym`) | Landing, maker console and privacy policy share an origin with the API and its session cookies |
+| Maker agents | Separate HTTPS services | Hosted makers can run on Render; local Ollama makers can be exposed through a tunnel |
 | Extension | Chrome Web Store zip / developer mode | talks to whatever registry URL is set in the popup |
 
 ## 1. Registry on Render
@@ -17,7 +16,7 @@ Set these server environment variables:
 
 - `SEPOLIA_RPC_URL` — Alchemy/Infura Sepolia endpoint (public RPC works but is rate-limited for fleet scans)
 - `PUBLIC_ORIGIN` — `https://<your-service>.onrender.com` (required: the server validates the Host header against it)
-- `DATABASE_URL` — Supabase dashboard → **Connect → Session pooler → URI** (IPv4, port 5432). Replace the password placeholder with the URL-encoded database password. On Render this goes on **hirenym**, not the makers, extension or Vercel. Do not use the Supabase HTTPS project URL, anon key, or service-role API key.
+- `DATABASE_URL` — Supabase dashboard → **Connect → Session pooler → URI** (IPv4, port 5432). Replace the password placeholder with the URL-encoded database password. Set this only on the **hirenym** registry service. Do not use the Supabase HTTPS project URL, anon key, or service-role API key.
 - `NODE_EXTRA_CA_CERTS` — `/opt/render/project/src/supabase/prod-ca-2021.crt`; the public Supabase Root 2021 CA is checked into this repo.
 
 Use Node 22.13+ and start in live mode (no `--demo`). Verify `/api/dashboard` reports
@@ -93,13 +92,13 @@ The registry authorizes the requester and sponsors up to 100 new reviews per
 transaction without publishing a second message. If delivery remains uncertain,
 investigate that ID; no rating is counted until consensus is verified.
 
-## 2. Landing on Vercel
+## 2. Verify the website on Render
 
-Import `landing/` as the Vercel project root. Set `HIREPROS_REGISTRY_ORIGIN` to the
-actual Render HTTPS origin (no trailing slash). Use the Next.js framework preset
-and include files outside the root directory for workspace dependencies. The Next
-build exports the site to `landing/out/`. Render serves the same frontend at
-`/dashboard` on the API origin so cookies and wallet registration work as before.
+Build from the repository root with `npm run build` after installing dependencies.
+The registry start command is `node dist/apps/registry/server.js`. Check `/`,
+`/dashboard` and `/privacy` on the same host as `/api/dashboard`. These pages
+and their `/_next/static/` assets come from `landing/out/`; no second host or
+cross-origin console redirect is required.
 
 ## 3. Makers via tunnel
 
