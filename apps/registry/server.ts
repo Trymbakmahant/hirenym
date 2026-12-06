@@ -42,6 +42,7 @@ const mimeTypes: Record<string, string> = {
   '.png': 'image/png',
   '.json': 'application/json',
   '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
 };
 const live = async (name: unknown) => taskAgent(await resolveAgent(name));
 const bidKey = randomBytes(32);
