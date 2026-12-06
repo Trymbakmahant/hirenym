@@ -1,11 +1,15 @@
 // The embedded HirePros wallet: a small Hedera testnet session wallet inside the
 // extension. The private key lives only as AES-GCM ciphertext in chrome.storage.local,
 // encrypted with a key derived from the owner's passcode. A decrypted copy exists only
-// in this service worker's memory, only after unlock, and expires when idle.
+// in the worker during use. The short-lived unlock credential stays in trusted session storage.
 import { AccountId, Client, Hbar, PrivateKey, TransferTransaction, createClientHederaSigner } from '@x402/hedera';
 import { ExactHederaScheme } from '@x402/hedera/exact/client';
+import { Buffer } from 'buffer/index.js';
 
-const SESSION_MS = 30 * 60_000;
+// The x402 signer uses global Buffer.from to base64-encode signed transaction bytes.
+globalThis.Buffer ??= Buffer as typeof globalThis.Buffer;
+
+const SESSION_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const accountFormat = /^0\.0\.[1-9]\d{0,18}$/;
 
@@ -22,7 +26,20 @@ type WalletStore = {
 const keys = ['walletVault', 'walletAccount', 'walletPass', 'walletPolicy', 'walletSpend', 'walletAlias', 'walletTasks', 'walletPasskey'] as const;
 const store = () => chrome.storage.local.get([...keys]) as Promise<WalletStore>;
 
-let session: { key: PrivateKey; expires: number } | undefined;
+type Unlock = { wrappingKey: string; expires: number };
+export const lockAlarm = 'walletUnlockExpiry';
+async function activeUnlock(): Promise<Unlock | undefined> {
+  const { walletUnlock: unlock } = await chrome.storage.session.get('walletUnlock') as { walletUnlock?: Unlock };
+  return unlock && unlock.expires > Date.now() ? unlock : undefined;
+}
+export async function expireUnlock() {
+  if (!await activeUnlock()) await chrome.storage.session.remove('walletUnlock');
+}
+async function startUnlock(key: CryptoKey) {
+  const expires = Date.now() + SESSION_MS;
+  await chrome.alarms.create(lockAlarm, { when: expires });
+  await chrome.storage.session.set({ walletUnlock: { wrappingKey: hex(await crypto.subtle.exportKey('raw', key)), expires } });
+}
 
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], b => parseInt(b, 16));
 const hex = (buffer: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(buffer instanceof ArrayBuffer ? buffer : buffer.buffer), b => b.toString(16).padStart(2, '0')).join('');
@@ -31,19 +48,19 @@ const random = (n: number) => hex(crypto.getRandomValues(new Uint8Array(n)));
 async function derive(passcode: string, salt: string): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passcode), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: bytes(salt), iterations: 210000, hash: 'SHA-256' },
-    material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    material, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
 
 export async function walletStatus() {
   const s = await store();
-  if (session && session.expires <= Date.now()) session = undefined;
+  const unlocked = !!s.walletVault && !!await activeUnlock();
   return {
     configured: !!s.walletVault,
     accountId: s.walletAccount,
     alias: s.walletAlias,
-    unlocked: !!session && session.expires > Date.now(),
+    unlocked,
     policy: s.walletPolicy ?? { maxPerPaymentTinybars: '100000000', maxPerDayTinybars: '500000000' },
-    tasks: session ? s.walletTasks ?? [] : [],
+    tasks: unlocked ? s.walletTasks ?? [] : [],
   };
 }
 
@@ -76,20 +93,21 @@ async function saveWallet(key: PrivateKey, passcode: string, identity: { walletA
   if ((await store()).walletVault) throw Error('A wallet already exists. Back it up before removing it.');
   if (passcode.length < 8) throw Error('Choose a passcode of at least 8 characters.');
   const salt = random(16), iv = random(12);
-  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: bytes(iv) }, await derive(passcode, salt), new TextEncoder().encode(key.toStringDer()));
+  const wrappingKey = await derive(passcode, salt);
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: bytes(iv) }, wrappingKey, new TextEncoder().encode(key.toStringDer()));
   await chrome.storage.local.set({
     walletVault: { cipher: hex(cipher), iv, salt },
     ...identity,
     walletPolicy: { maxPerPaymentTinybars: '100000000', maxPerDayTinybars: '500000000' },
     walletSpend: [], walletTasks: [],
   });
-  session = { key, expires: Date.now() + SESSION_MS };
+  await startUnlock(wrappingKey);
   return walletStatus();
 }
 
 export async function walletForget() {
   await sessionKey();
-  session = undefined;
+  await walletLock();
   await chrome.storage.local.remove([...keys]);
   return walletStatus();
 }
@@ -98,9 +116,9 @@ async function unlockWith(passcode: string): Promise<PrivateKey> {
   const s = await store();
   if (!s.walletVault) throw Error('Set up the wallet in the extension popup first.');
   try {
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(s.walletVault.iv) }, await derive(passcode, s.walletVault.salt), bytes(s.walletVault.cipher));
-    const key = PrivateKey.fromStringDer(new TextDecoder().decode(plain));
-    session = { key, expires: Date.now() + SESSION_MS };
+    const wrappingKey = await derive(passcode, s.walletVault.salt);
+    const key = await decryptVault(s.walletVault, wrappingKey);
+    await startUnlock(wrappingKey);
     if (s.walletPass) await chrome.storage.local.remove('walletPass');
     return key;
   } catch { throw Error('Incorrect passcode or unreadable wallet.'); }
@@ -112,7 +130,8 @@ export async function walletUnlock(passcode: string) {
 }
 
 export async function walletLock() {
-  session = undefined;
+  await chrome.storage.session.remove('walletUnlock');
+  await chrome.alarms.clear(lockAlarm);
   return walletStatus();
 }
 
@@ -124,18 +143,19 @@ export async function walletSetPolicy(policy: Policy) {
   return walletStatus();
 }
 
-async function sessionKey(passcode?: string): Promise<PrivateKey> {
-  if (session && session.expires > Date.now()) {
-    session.expires = Date.now() + SESSION_MS;
-    return session.key;
-  }
-  if (!passcode) throw Object.assign(Error('Passcode required.'), { code: 'passcode' });
-  return unlockWith(passcode);
+async function decryptVault(vault: Vault, key: CryptoKey) {
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(vault.iv) }, key, bytes(vault.cipher));
+  return PrivateKey.fromStringDer(new TextDecoder().decode(plain));
+}
+async function sessionKey(): Promise<PrivateKey> {
+  const unlock = await activeUnlock(), { walletVault } = await store();
+  if (!unlock || !walletVault) throw Error('Wallet locked. Unlock it to continue.');
+  const key = await crypto.subtle.importKey('raw', bytes(unlock.wrappingKey), 'AES-GCM', false, ['decrypt']);
+  return decryptVault(walletVault, key);
 }
 
-// Called after popup approval. Larger payments also require passcode re-verification. The rolling 24h cap is
-// a hard ceiling either way — it is the owner's protection against a runaway session.
-export async function walletSign(requirements: { amount?: unknown; network?: unknown; scheme?: unknown }, passcode?: string) {
+// Only the trusted wallet review can approve; the rolling daily limit is always enforced.
+export async function walletSign(requirements: { amount?: unknown; network?: unknown; scheme?: unknown; payTo?: unknown }, confirmedLarge: boolean) {
   const s = await store();
   if (!s.walletVault || !s.walletAccount) throw Error('Set up the wallet in the extension popup first.');
   if (requirements.scheme !== 'exact' || requirements.network !== 'hedera:testnet'
@@ -143,6 +163,7 @@ export async function walletSign(requirements: { amount?: unknown; network?: unk
     throw Error('Unsupported payment requirements.');
   }
   const amount = BigInt(requirements.amount);
+  if (requirements.payTo === s.walletAccount) throw Error('The buyer and maker have the same account. Use a separate funded testnet buyer wallet.');
   const policy = s.walletPolicy ?? { maxPerPaymentTinybars: '100000000', maxPerDayTinybars: '500000000' };
   const dayAgo = Date.now() - DAY_MS;
   const spend = (s.walletSpend ?? []).filter(e => e.t > dayAgo);
@@ -150,10 +171,9 @@ export async function walletSign(requirements: { amount?: unknown; network?: unk
   if (spentToday + amount > BigInt(policy.maxPerDayTinybars)) {
     throw Error(`Daily spending limit reached (${policy.maxPerDayTinybars} tinybars per 24h). Adjust the wallet policy in the extension popup.`);
   }
-  const withinAuto = amount <= BigInt(policy.maxPerPaymentTinybars) && !!session && session.expires > Date.now();
-  if (!withinAuto && !passcode) throw Object.assign(Error('Passcode required.'), { code: 'passcode' });
+  if (amount > BigInt(policy.maxPerPaymentTinybars) && !confirmedLarge) throw Error('Confirm the above-limit amount in your wallet.');
   if (requirements && (requirements as { asset?: unknown }).asset !== '0.0.0') throw Error('Only testnet HBAR payments are supported.');
-  const key = passcode ? await unlockWith(passcode) : await sessionKey();
+  const key = await sessionKey();
   const signer = createClientHederaSigner(s.walletAccount, key);
   const scheme = new ExactHederaScheme(signer);
   const signed = await scheme.createPaymentPayload(2, requirements as never);

@@ -104,16 +104,16 @@ function Popup() {
       )}
     </> : !s.unlocked ? (
       <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{await wallet('unlock',{passcode:pass});go('home');await refresh();void readBalance();});}}>
-        <small>VAULT / LOCKED</small><h1>Welcome back.</h1><p>Unlock your wallet to view your balance and activity.</p>{password('Wallet passcode', true)}
+        <small>VAULT / LOCKED</small><h1>Welcome back.</h1><p>Unlock for 15 minutes. Each agent payment still needs your approval.</p>{password('Wallet passcode', true)}
         {button('Unlock wallet',async()=>{},'primary',true)}
         {bound && button('Unlock with passkey',async()=>{await wallet('unlock',{passcode:await usePasskey()});go('home');await refresh();void readBalance();},'secondary')}
       </form>
     ) : s.pending ? (
-      <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{await wallet('approve',{id:s.pending!.id,passcode:pass});await refresh();setMessage('Approved. Return to the page.');});}}>
+      <form key={s.pending.id} className="screen" onSubmit={e=>{e.preventDefault();const confirmedLarge=new FormData(e.currentTarget).has('large');void act(async()=>{await wallet('approve',{id:s.pending!.id,confirmedLarge});window.close();await refresh();});}}>
         <small>X402 / PAYMENT REQUEST</small><h1>Review payment.</h1><h2>{hbar(s.pending.amount)} HBAR</h2>
-        <p>{s.pending.agent}<br/>{s.pending.origin}</p><label>Testnet recipient<code>{s.pending.payTo}</code></label>{BigInt(s.pending.amount)>BigInt(s.policy.maxPerPaymentTinybars) && password('Wallet passcode', true)}
+        <p>{s.pending.agent}<br/>{s.pending.origin}</p><label>Testnet recipient<code>{s.pending.payTo}</code></label>{BigInt(s.pending.amount)>BigInt(s.policy.maxPerPaymentTinybars) && <label><input type="checkbox" name="large" required /> I confirm this payment is above my usual limit.</label>}
         {button('Approve payment',async()=>{},'primary',true)}
-        {button('Decline',async()=>{await wallet('reject');await refresh();},'secondary')}
+        {button('Decline',async()=>{await wallet('reject',{id:s.pending!.id});window.close();await refresh();},'secondary')}
       </form>
     ) : view==='receive' ? <>
       <small>INBOUND / TESTNET ONLY</small><h1>Receive HBAR.</h1><p>{s.accountId?'Send only testnet HBAR to this wallet.':'Send testnet HBAR to this EVM address to activate the account. After funding, refresh the balance for your numeric account ID.'}</p>
@@ -157,8 +157,8 @@ function Popup() {
         await wallet('policy',{maxPerPaymentTinybars:tiny(limit),maxPerDayTinybars:tiny(daily)});setMessage('Limits saved.');
       });}}>
         <h3>Spending limits</h3>
-        <p>Auto-sign within the per-payment cap while unlocked. Larger amounts ask for approval.</p>
-        <label>Auto-approve per payment · HBAR<input inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)} required /></label>
+        <p>Review every payment. Amounts above your usual limit need an extra confirmation.</p>
+        <label>Usual per-payment limit · HBAR<input inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)} required /></label>
         <label>Daily x402 limit · HBAR<input inputMode="decimal" value={daily} onChange={e=>setDaily(e.target.value)} required /></label>
         {button('Save limits',async()=>{},'secondary',true)}
       </form>

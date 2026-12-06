@@ -28,6 +28,7 @@ import { score } from '../../../packages/contracts/tasks.js';
 import { MakerMint } from './MakerMint.js';
 import { ParentSetup } from './ParentSetup.js';
 import { AgentReputation } from './AgentReputation.js';
+import { EarningsCharts } from './EarningsCharts.js';
 import { UpdateRecords } from './UpdateRecords.js';
 
 
@@ -320,6 +321,12 @@ export function DashboardPage() {
   const earningsRows = earningsAgent ? ledger.filter(entry => entry.agentName === earningsAgent) : ledger;
   const revenue = earningsRows.reduce((sum, entry) => entry.direction === 'revenue' ? sum + BigInt(entry.amountTinybars) : sum, 0n);
   const costs = earningsRows.reduce((sum, entry) => entry.direction === 'cost' ? sum + BigInt(entry.amountTinybars) : sum, 0n);
+  const earningsAgentOptions = [
+    { value: '__all__', label: 'All listed agents' },
+    ...Array.from(new Set([...agents.map(a => a.name), ...ledger.map(e => e.agentName), ...(earningsAgent ? [earningsAgent] : [])]))
+      .sort()
+      .map(name => ({ value: name, label: name })),
+  ];
 
   const avgLatencyByAgent = useMemo(() => {
     const totals = new Map<string, { sum: number; count: number }>();
@@ -447,7 +454,9 @@ export function DashboardPage() {
 
         {/* OVERVIEW */}
         <TabsPanel value="overview" className="dash-panel-stack">
-          {!snapshot?.demo && <AgentReputation defaultName={reviewParams.get('agent') || undefined} secret={reviewParams.get('review') || undefined}/>}
+          {!snapshot?.demo && reviewParams.get('review') && (
+            <AgentReputation defaultName={reviewParams.get('agent') || undefined} secret={reviewParams.get('review') || undefined} />
+          )}
           <section className="panel-box">
             <div className="panel-head">
               <h2 className="panel-heading">Agent Performance</h2>
@@ -609,6 +618,15 @@ export function DashboardPage() {
               )}
             </section>
           </div>
+
+          {!snapshot?.demo && !reviewParams.get('review') && (
+            <details className="owner-advanced">
+              <summary>Verify onchain ENS reputation (Sepolia)</summary>
+              <div className="dash-panel-stack">
+                <AgentReputation defaultName={reviewParams.get('agent') || undefined} />
+              </div>
+            </details>
+          )}
         </TabsPanel>
 
         {/* HEALTH & ENSv2 */}
@@ -725,13 +743,30 @@ export function DashboardPage() {
 
         {/* HEDERA x402 & P&L */}
         <TabsPanel value="hedera" className="dash-panel-stack">
-          <label className="stack">Show earnings for
-            <select value={earningsAgent} onChange={e => setEarningsAgent(e.target.value)}>
-              <option value="">All listed agents</option>
-              {Array.from(new Set([...agents.map(a => a.name), ...ledger.map(e => e.agentName), ...(earningsAgent ? [earningsAgent] : [])])).sort().map(name => <option key={name}>{name}</option>)}
-            </select>
-          </label>
-          <p className="hint-text">Totals from recent ledger entries on Hedera testnet. These are recorded payments, not a wallet balance.</p>
+          <div className="panel-box earnings-toolbar">
+            <div className="earnings-filter-group">
+              <span className="mono-label">SHOW EARNINGS FOR</span>
+              <Select
+                value={earningsAgent || '__all__'}
+                onValueChange={v => setEarningsAgent(!v || v === '__all__' ? '' : v)}
+                items={earningsAgentOptions}
+              >
+                <SelectTrigger className="earnings-select-trigger">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {earningsAgentOptions.map(opt => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      <SelectItemText>{opt.label}</SelectItemText>
+                      <SelectItemIndicator />
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="hint-text">Recorded settlements on Hedera testnet ({earningsRows.length} tx), not a wallet balance.</p>
+          </div>
+
           <section className="metrics-grid-3" aria-label="Hedera P&L">
             <div className="metric-card">
               <span className="mono-label">REVENUE</span>
@@ -746,6 +781,8 @@ export function DashboardPage() {
               <strong className="metric-value">{formatHbar(revenue - costs)}</strong>
             </div>
           </section>
+
+          <EarningsCharts rows={earningsRows} revenue={revenue} costs={costs} formatHbar={formatHbar} />
 
           <div className="two-col">
             <section className="panel-box">

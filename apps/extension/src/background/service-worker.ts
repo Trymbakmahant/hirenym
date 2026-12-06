@@ -1,4 +1,4 @@
-import { rememberTask, walletBalance, walletCreate, walletExport, walletForget, walletLock, walletSend, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
+import { expireUnlock, lockAlarm, rememberTask, walletBalance, walletCreate, walletExport, walletForget, walletLock, walletSend, walletSetPolicy, walletSetup, walletSign, walletStatus, walletUnlock } from './wallet.js';
 
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let queue = Promise.resolve();
@@ -8,6 +8,16 @@ function ordered<T>(fn: () => Promise<T>) {
   return next;
 }
 let pending: { id: string; tab: number; origin: string; agent: string; requirements: Parameters<typeof walletSign>[0] & {payTo?: string}; expires: number; signature?: unknown } | undefined;
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === lockAlarm) void ordered(expireUnlock);
+});
+
+async function openPaymentWallet(windowId: number) {
+  try { await chrome.action.openPopup({ windowId }); }
+  catch {
+    await chrome.windows.create({ type: 'popup', url: chrome.runtime.getURL('index.html'), focused: true, width: 410, height: 610 });
+  }
+}
 
 async function openPanel(tab?: chrome.tabs.Tab) {
   const [target] = tab ? [tab] : await chrome.tabs.query({ active: true, currentWindow: true });
@@ -95,21 +105,19 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
               Object.keys(r.extra).some(k=>k!=='feePayer') || !Number.isSafeInteger(r.maxTimeoutSeconds) ||
               r.maxTimeoutSeconds < 1 || r.maxTimeoutSeconds > 120) throw Error('Unsupported testnet HBAR request.');
           if (pending) throw Error('Finish the previous payment request first.');
-          try {
-            const signed = await walletSign(msg.requirements);
-            return respond({ data: signed });
-          } catch (error) {
-            if ((error as { code?: string })?.code !== 'passcode') throw error;
-          }
           pending = { id: crypto.randomUUID(), tab: sender.tab.id, origin: sender.origin || '', agent: String(msg.agent).slice(0,255),
             requirements: msg.requirements, expires: Date.now() + 120000 };
+          // If both browser UI mechanisms are blocked, the toolbar popup still owns the request.
+          void openPaymentWallet(sender.tab.windowId).catch(() => {});
           return respond({ pending: pending.id });
         }
         case 'approve':
           if (!pending || pending.id !== msg.id || pending.signature) throw Error('Request expired.');
-          pending.signature = await walletSign(pending.requirements, msg.passcode ? String(msg.passcode) : undefined);
+          pending.signature = await walletSign(pending.requirements, msg.confirmedLarge === true);
           return respond({ data: true });
-        case 'reject': pending = undefined; return respond({ data: true });
+        case 'reject':
+          if (!pending || pending.id !== msg.id || pending.signature) throw Error('Request expired.');
+          pending = undefined; return respond({ data: true });
         case 'collect': {
           if (!pending || pending.id !== msg.id || pending.tab !== sender.tab?.id || pending.origin !== sender.origin) throw Error('Payment cancelled or expired.');
           if (!pending.signature) return respond({ waiting: true });

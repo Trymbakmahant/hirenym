@@ -113,6 +113,24 @@ function settlementFromHeader(header: unknown): Settlement | undefined {
   } catch { return; }
 }
 
+export function makerPaymentError(body: string): string {
+  // Maker text is untrusted. Surface protocol codes and fixed guidance, not arbitrary instructions.
+  let reason: unknown;
+  try { reason = JSON.parse(body).error; } catch { /* Some makers return no JSON. */ }
+  if (typeof reason === 'string') {
+    if (/insufficient.{0,16}balance|insufficient_payer_balance/i.test(reason))
+      return 'Maker reports insufficient funds. Check the buyer wallet balance on Hedera testnet.';
+    if (/does not match the quoted|requirement_mismatch/i.test(reason))
+      return 'The maker reports a different payment requirement. Request a fresh quote.';
+    if (/signature_invalid/i.test(reason)) return 'Maker could not verify the signature. Check the buyer account and key on testnet.';
+    const code = /\b(invalid_exact_hedera_[a-z_]{1,65})\b/.exec(reason)?.[1];
+    if (code) return `Maker payment error: ${code}.`;
+    const http = /Facilitator (verify|settle) failed \((\d{3})\)/i.exec(reason);
+    if (http) return `Maker reports facilitator ${http[1]} failed (HTTP ${http[2]}). Check wallet activity before retrying.`;
+  }
+  return 'Maker returned HTTP 402 without a usable reason. Check wallet activity before retrying.';
+}
+
 export async function dispatch(agent: Agent, task: string, page?: PageContext, image?: ImageBrief, sourceText?: string,
   payment?: PaymentPayload, documentMeta?: { format: string; bytes: number },
   runSkill?: string): Promise<TaskResult & { payment?: Settlement; inputCost?: InputCost }> {
@@ -158,16 +176,21 @@ export async function dispatch(agent: Agent, task: string, page?: PageContext, i
       }, res => {
         const paid = settlementFromHeader(res.headers['payment-response']);
         inputCost = inputCostFromHeader(res.headers['hirepros-input-cost']);
-        if (res.statusCode !== 200) { res.destroy(); reject(Error(res.statusCode === 402 ? 'Maker rejected the payment. Nothing was settled.' : 'Maker declined the task.')); return; }
+        const refused = res.statusCode === 402;
+        if (!refused && res.statusCode !== 200) { res.destroy(); reject(Error('Maker declined the task.')); return; }
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('error', reject);
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size > maxBytes) { res.destroy(Error('Maker response too large.')); return; }
+          if (size > (refused ? 2048 : maxBytes)) { res.destroy(Error(refused ? makerPaymentError('') : 'Maker response too large.')); return; }
           chunks.push(chunk);
         });
-        res.on('end', () => resolve({ raw: Buffer.concat(chunks).toString('utf8'), settlement: paid }));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (refused) reject(Error(makerPaymentError(raw)));
+          else resolve({ raw, settlement: paid });
+        });
       });
       req.on('error', reject);
       req.end(payload);

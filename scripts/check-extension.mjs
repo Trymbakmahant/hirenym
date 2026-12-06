@@ -14,6 +14,15 @@ const browser = spawn(process.env.CHROME_BINARY || '/Applications/Google Chrome.
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 let socket;
 try {
+  await run();
+} finally {
+  socket?.close();
+  browser.kill();
+  await new Promise(resolve => browser.exitCode !== null ? resolve() : browser.once('exit', resolve));
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+async function run() {
   const url = await new Promise((resolve, reject) => {
     let output = '';
     const timer = setTimeout(() => reject(Error('Chrome startup timed out')), 15000);
@@ -65,6 +74,38 @@ try {
     throw Error(`Timed out waiting for ${expression}. Panel status: ${status || '(none)'}`);
   }
   const { id } = await call('Extensions.loadUnpacked', { path: resolve('apps/extension/dist') });
+  if (process.argv.includes('--payment-only')) {
+    const walletPage = await page(`chrome-extension://${id}/index.html`);
+    await wait(walletPage, `document.body.innerText.includes('Create new wallet')`);
+    const op = (op, fields = {}) => evaluate(walletPage, `chrome.runtime.sendMessage(${JSON.stringify({kind:'wallet',op,...fields})})`);
+    const created = await op('create', {passcode:'temporary-test-vault'});
+    assert.equal(created.data.unlocked, true);
+    await evaluate(walletPage, `chrome.storage.local.set({walletAccount:'0.0.123456'})`);
+    await call('ServiceWorker.enable', {}, walletPage);
+    await call('ServiceWorker.stopAllWorkers', {}, walletPage);
+    assert.equal((await op('status')).data.unlocked, true, 'unlock survives worker suspension');
+    const requirements = {scheme:'exact',network:'hedera:testnet',asset:'0.0.0',amount:'50000000',
+      payTo:'0.0.123457',maxTimeoutSeconds:120,extra:{feePayer:'0.0.123458'}};
+    const {pending} = await op('sign', {requirements,agent:'test maker'});
+    assert.ok(pending);
+    assert.equal((await op('collect',{id:pending})).waiting, true, 'no signature before approval');
+    const popupDeadline = Date.now() + 5000;
+    while (!await evaluate(walletPage, `chrome.runtime.getContexts({}).then(cs=>cs.filter(c=>c.documentUrl===location.href).length >= 2)`)) {
+      assert.ok(Date.now() < popupDeadline, 'wallet review popup opened');
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+    assert.equal((await op('approve',{id:pending})).data,true);
+    assert.ok((await op('collect',{id:pending})).data.payload.transaction);
+    const second = await op('sign',{requirements,agent:'test maker'});
+    assert.equal((await op('reject',{id:second.pending})).data,true);
+    assert.ok((await op('collect',{id:second.pending})).error);
+    await evaluate(walletPage, `(async()=>{const {walletUnlock}=await chrome.storage.session.get('walletUnlock');
+      if(Math.abs(walletUnlock.expires-Date.now()-900000)>30000) throw Error('Unexpected unlock lifetime');
+      await chrome.storage.session.set({walletUnlock:{...walletUnlock,expires:Date.now()-1}});})()`);
+    assert.equal((await op('status')).data.unlocked,false);
+    console.log('Wallet opens on Pay; approval, decline, worker restart and unlock expiry passed. No transfer submitted.');
+    return;
+  }
   const maker = await page('http://127.0.0.1:4174/');
   const panel = `(document.querySelector('#hirepros-host')?.shadowRoot)`;
   const field = selector => `${panel}.querySelector('${selector}')`;
@@ -412,9 +453,4 @@ try {
   console.log('Dashboard panel activation passed.');
   const walletState = await evaluate(popup, `chrome.runtime.sendMessage({kind:'wallet',op:'status'})`);
   assert.ok(walletState.data.tasks.length > 0, 'recorded local completed-task history');
-} finally {
-  socket?.close();
-  browser.kill();
-  await new Promise(resolve => browser.exitCode !== null ? resolve() : browser.once('exit', resolve));
-  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

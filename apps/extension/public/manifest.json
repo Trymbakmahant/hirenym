@@ -4,6 +4,7 @@
   "version": "0.2.1",
   "description": "Hire an ENS-named agent from any website: pick the best-ranked maker, preview its work, approve to fill the page.",
   "permissions": [
+    "alarms",
     "activeTab",
     "scripting",
     "storage"

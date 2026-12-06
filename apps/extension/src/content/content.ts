@@ -305,7 +305,7 @@ const defaults: Record<Skill, string> = {
     if (first?.data) return first.data;
     if (!first?.pending) throw Error(first?.error || 'Payment signing failed.');
     paymentBox.hidden = false;
-    q('[data-pay-info]').textContent = 'Open the HirePros extension in your toolbar to review this payment. Never enter your wallet passcode on a website.';
+    q('[data-pay-info]').textContent = 'Review this payment in the HirePros wallet. If it didn’t open, click HirePros in your Chrome toolbar. Never enter your passcode on this page.';
     try {
       while (true) {
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -379,7 +379,10 @@ const defaults: Record<Skill, string> = {
         task: reviewedTask, skill: skillEl.value, page: snapshot!.page, image: reviewedImage, document: reviewedDocument?.info });
       route = candidates[0];
       if (!route) throw Error('No matching agents.');
-      const destination = (candidate: Candidate) => { metaEl.textContent = `${candidate.name} · ${candidate.skill}\n${candidates.length} bids from ${invited} invited makers\nDestination: ${candidate.endpoint}`; };
+      const destination = (candidate: Candidate) => {
+        q('[data-run]').textContent = candidate.paymentRequirements ? `Pay ${hbarAmount(candidate.paymentRequirements.amount)} HBAR…` : 'Run task';
+        metaEl.textContent = `${candidate.name} · ${candidate.skill}\n${candidates.length} bids from ${invited} invited makers\nDestination: ${candidate.endpoint}`;
+      };
       destination(route);
       if (route.skill === 'notes') {
         if (location.href !== snapshot!.url) throw Error('The page changed. Find the best agent again.');
