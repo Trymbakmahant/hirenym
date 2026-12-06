@@ -18,9 +18,11 @@ export async function openRegistryDb(url = process.env.DATABASE_URL) {
       await tx.file('supabase/migrations/20261206000000_hirepros_registry.sql').simple();
     });
     return sql;
-  } catch {
+  } catch (error) {
     await sql.end({ timeout: 1 });
-    throw Error('Cannot initialize registry Postgres. Check DATABASE_URL, TLS trust, connectivity and schema permissions.');
+    const cause = error instanceof Error ? error.message : String(error);
+    // Surface the real failure in the operator log; the connection string itself is never printed.
+    throw Error(`Cannot initialize registry Postgres for host ${parsed.hostname}: ${cause}`);
   }
 }
 
