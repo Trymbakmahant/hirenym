@@ -18,14 +18,15 @@ Set these server environment variables:
 - `SEPOLIA_RPC_URL` — Alchemy/Infura Sepolia endpoint (public RPC works but is rate-limited for fleet scans)
 - `PUBLIC_ORIGIN` — `https://<your-service>.onrender.com` (required: the server validates the Host header against it)
 - `DATABASE_URL` — Supabase dashboard → **Connect → Session pooler → URI** (IPv4, port 5432). Replace the password placeholder with the URL-encoded database password. On Render this goes on **hirenym**, not the makers, extension or Vercel. Do not use the Supabase HTTPS project URL, anon key, or service-role API key.
+- `NODE_EXTRA_CA_CERTS` — `/opt/render/project/src/supabase/prod-ca-2021.crt`; the public Supabase Root 2021 CA is checked into this repo.
 
 Use Node 22.13+ and start in live mode (no `--demo`). Verify `/api/dashboard` reports
 `"demo":false` and `/api/parent-config` reports `hirepro.eth`. Hosted configuration
 is read-only and pins the existing Sepolia subregistry; don't provision the parent again.
 The live registry creates and reuses its own `hirepros` schema on startup. Use a
 database role allowed to create/own this schema; don't expose it via Supabase's
-Data API. Remote connections verify TLS; if using a private CA, install the
-Supabase CA via `NODE_EXTRA_CA_CERTS`, never disable TLS checks. No SQL Editor
+Data API. Remote connections verify TLS; the checked-in Supabase CA is loaded
+through `NODE_EXTRA_CA_CERTS`, never disable TLS checks. No SQL Editor
 setup or browser keys are necessary. Missing/unreachable Postgres fails startup.
 Only `--demo` on loopback opens SQLite. Render cold starts can still delay requests
 but no longer discard listings, subscriptions, runs, ledger or review receipts.

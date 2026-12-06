@@ -15,5 +15,7 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      - key: NODE_EXTRA_CA_CERTS
+        value: /opt/render/project/src/supabase/prod-ca-2021.crt
       - key: PUBLIC_ORIGIN
         sync: false
