@@ -62,6 +62,7 @@ const defaults: Record<Skill, string> = {
           <p>Documents accept Markdown or text-based PDF up to 2 MiB (12,000 chars); bidders see only format and size. Existing field values stay on this page.</p>
         </div>
         <div class="step"><span data-step-text role="status"></span></div>
+        <button type="button" class="alt" data-search-back hidden>Go back</button>
         <div class="meta" data-context></div>
         <div data-compose>
         <select data-skill aria-label="Agent capability"><option value="auto">Detect from prompt</option><option value="form">Form filling</option><option value="email">Draft email</option><option value="research">Research this page</option><option value="notes">Page notes</option><option value="video">Draft video copy</option><option value="thumbnail">Generate thumbnail</option></select>
@@ -173,6 +174,8 @@ const defaults: Record<Skill, string> = {
     } finally { bitmap.close(); }
   }
   let busy = false, applied = false, rated = false, websiteRequest: string | undefined;
+  let searchVersion = 0;
+  let cancelSearch: (() => void) | undefined;
   let uploadTargets: ThumbnailTarget[] = [], uploadTarget: ThumbnailTarget | undefined;
   let thumbnailFile: File | undefined, preparingThumbnail = false, thumbnailApplied = false, thumbnailVersion = 0;
   const refreshPage = q<HTMLButtonElement>('[data-refresh-page]');
@@ -291,7 +294,7 @@ const defaults: Record<Skill, string> = {
     taskEl.disabled = busy; skillEl.disabled = busy;
     imageInputs.disabled = busy; imageInputs.hidden = !imageMode();
     docBox.disabled = busy; docBox.hidden = skillEl.value !== 'form';
-    q<HTMLButtonElement>('[data-remove-doc]').disabled = !picker.files?.length;
+    q<HTMLButtonElement>('[data-remove-doc]').disabled = busy || !picker.files?.length;
   }
   function reset() {
     delete q('[data-context]').dataset.notes;
@@ -385,20 +388,47 @@ const defaults: Record<Skill, string> = {
     }
     scan(); taskEl.focus();
   };
-  q('[data-x]').onclick = () => { toggle(false); finishWebsite(undefined, 'Request cancelled.'); };
+  q('[data-search-back]').onclick = () => cancelSearch?.();
+  q('[data-x]').onclick = () => { cancelSearch?.(); toggle(false); finishWebsite(undefined, 'Request cancelled.'); };
   q('[data-route]').onclick = async () => {
     if (busy) return;
     scan(); busy = true; updateActions();
+    const version = ++searchVersion;
+    const back = q('[data-search-back]');
+    back.hidden = true;
+    const backTimer = window.setTimeout(() => { back.hidden = false; }, 5000);
+    const timeoutTimer = window.setTimeout(() => stopSearch('Agent search took longer than 10 seconds. Please try again.'), 10000);
+    const clearSearch = () => {
+      window.clearTimeout(backTimer);
+      window.clearTimeout(timeoutTimer);
+      back.hidden = true;
+      cancelSearch = undefined;
+    };
+    function stopSearch(message = '') {
+      if (version !== searchVersion) return;
+      searchVersion++;
+      clearSearch();
+      busy = false;
+      reset();
+      if (message) setErr(message);
+      if (!wrapEl.hidden) taskEl.focus();
+    }
+    cancelSearch = () => stopSearch();
     try {
       reviewedTask = taskEl.value.trim() || (isSkill(skillEl.value) ? defaults[skillEl.value] : '');
       if (!reviewedTask) throw Error('Choose an action, or type a task to detect one.');
-      reviewedImage = imageMode() ? await readImageBrief() : undefined;
+      const image = imageMode() ? await readImageBrief() : undefined;
+      if (version !== searchVersion) return;
       const file = skillEl.value === 'form' && picker.files?.[0];
-      reviewedDocument = file ? await inspectDocument(file) : undefined;
+      const sourceDocument = file ? await inspectDocument(file) : undefined;
+      if (version !== searchVersion) return;
+      reviewedImage = image;
+      reviewedDocument = sourceDocument;
       if (reviewedDocument && !taskEl.value.trim()) reviewedTask = 'Use the attached document to fill matching fields. Copy factual values exactly and omit missing information.';
       if (reviewedImage?.reference && !taskEl.value.trim()) reviewedTask = 'Edit the reference image using the requested changes and aspect ratio.';
       const { candidates, invited } = await post<{ candidates: Candidate[]; invited: number }>('route', {
         task: reviewedTask, skill: skillEl.value, page: snapshot!.page, image: reviewedImage, document: reviewedDocument?.info });
+      if (version !== searchVersion) return;
       route = candidates[0];
       if (!route) throw Error('No matching agents.');
       const destination = (candidate: Candidate) => {
@@ -427,8 +457,16 @@ const defaults: Record<Skill, string> = {
         q('[data-list]').append(label);
       });
       q('[data-offers]').hidden = false;
-    } catch (error) { route = undefined; setErr(error instanceof Error ? error.message : 'Route failed.', 'error'); }
-    finally { busy = false; updateActions(); }
+    } catch (error) {
+      if (version !== searchVersion) return;
+      route = undefined; setErr(error instanceof Error ? error.message : 'Route failed.', 'error');
+    } finally {
+      if (version === searchVersion) {
+        clearSearch();
+        busy = false;
+        updateActions();
+      }
+    }
   };
   q('[data-run]').onclick = async () => {
     if (busy || !route || !snapshot) return;

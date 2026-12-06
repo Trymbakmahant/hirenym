@@ -14,7 +14,7 @@ import {
 import { packetToBytes, normalize } from 'viem/ens';
 import { bytesToHex } from 'viem';
 import { Button } from '@ui-sdk/react/button';
-import { Field, FieldLabel } from '@ui-sdk/react/field';
+import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { api } from './api.js';
 import { claimer, claimAbi, claimState, fleetRegistry } from './public-claims';
@@ -27,19 +27,54 @@ type ParentConfig = { name: string | null; registry?: Address; registryDeployBlo
 type Step = { label: string; hash?: Hash; done: boolean };
 
 const skillChoices = ['form', 'notes', 'thumbnail', 'email', 'video', 'research'] as const;
+type RegistrationField = 'label' | 'endpoint' | 'taskPath' | 'payTo' | 'baseTinybars';
+
+function endpointError(endpoint: string): string {
+  if (!endpoint) return 'Enter your agent’s public HTTPS address.';
+  if (/\s/.test(endpoint)) return 'Remove spaces inside the address, for example https://agent.example.com.';
+  if (!endpoint.startsWith('https://')) return 'Start the address with https://, for example https://agent.example.com.';
+  if (new TextEncoder().encode(endpoint).length > 2048) return 'Keep the address within 2,048 bytes.';
+  try {
+    const url = new URL(endpoint);
+    if (!url.hostname || endpoint.includes('\\')) return 'Enter a valid HTTPS address, for example https://agent.example.com.';
+    if (url.username || url.password) return 'Remove the username or password from the address.';
+    if (url.port && url.port !== '443') return 'Use the default HTTPS port (443).';
+    if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.local')
+      || url.hostname === '[::1]' || url.hostname === '0.0.0.0' || url.hostname.startsWith('127.')) {
+      return 'Use a public HTTPS address instead of a local development address.';
+    }
+  } catch {
+    return 'Enter a valid HTTPS address, for example https://agent.example.com.';
+  }
+  return '';
+}
+
+function taskPathError(taskPath: string): string {
+  if (!taskPath) return 'Enter the task path, for example /task.';
+  if (!taskPath.startsWith('/') || taskPath.startsWith('//') || /[\\\s?#]/.test(taskPath)) {
+    return 'Use a path such as /task, starting with one slash and without spaces, backslashes, ? or #.';
+  }
+  return '';
+}
 
 export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name: string) => void; onUseExisting: () => void }) {
   const { address, isConnected, chain } = useAccount();
   const { data: walletClient } = useWalletClient();
   const publicClient = usePublicClient();
   const [parent, setParent] = useState<ParentConfig>();
-  const [label, setLabel] = useState('');
+  const [labelInput, setLabel] = useState('');
+  const label = labelInput.trim();
   const [skills, setSkills] = useState<string[]>(['notes']);
   const [endpointInput, setEndpoint] = useState('');
   const endpoint = endpointInput.trim();
-  const [taskPath, setTaskPath] = useState('/task');
-  const [payTo, setPayTo] = useState('');
-  const [baseTinybars, setBaseTinybars] = useState('');
+  const [taskPathInput, setTaskPath] = useState('/task');
+  const taskPath = taskPathInput.trim();
+  const [payToInput, setPayTo] = useState('');
+  const payTo = payToInput.trim();
+  const [baseTinybarsInput, setBaseTinybars] = useState('');
+  const baseTinybars = baseTinybarsInput.trim();
+  const [touched, setTouched] = useState<Partial<Record<RegistrationField, boolean>>>({});
+  const [trimmed, setTrimmed] = useState<Partial<Record<RegistrationField, boolean>>>({});
   const [steps, setSteps] = useState<Step[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,11 +100,38 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
     ? publicAccess.data === 'active' && !publicAccess.isError : !access.isError && access.data === true);
   const labelValid = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) && label.slice(2, 4) !== '--' &&
     (!isPublicFleet || (label.length >= 3 && !['www','admin','root','hirepro','support','ens','hedera'].includes(label)));
-  const endpointValid = /^https:\/\/[^\s/$.?#].\S*$/.test(endpoint) || endpoint === '';
-  const payToValid = /^0\.0\.[1-9]\d{0,18}$/.test(payTo) || payTo === '';
-  const pathValid = taskPath.startsWith('/') && !taskPath.includes('?') && !taskPath.includes('#');
-  const ready = authorized && parent?.name && labelValid && skills.length > 0
-    && endpoint && endpointValid && pathValid && payToValid && !busy;
+  const errors: Record<RegistrationField, string> = {
+    label: !label ? 'Enter an agent name, for example notes-alpha.' : !labelValid
+      ? `Use an unreserved lowercase name with letters, digits or interior hyphens (${isPublicFleet ? '3' : '1'}–63 characters). Hyphens cannot occupy both the third and fourth positions.` : '',
+    endpoint: endpointError(endpoint),
+    taskPath: taskPathError(taskPath),
+    payTo: payTo && !/^0\.0\.[1-9]\d{0,18}$/.test(payTo) ? 'Enter a Hedera account such as 0.0.12345, or leave this blank for free tasks.' : '',
+    baseTinybars: baseTinybars && !/^\d{1,19}$/.test(baseTinybars) ? 'Enter a whole number of tinybars (up to 19 digits), without decimals or commas, or leave this blank.' : '',
+  };
+  const values = { label: labelInput, endpoint: endpointInput, taskPath: taskPathInput, payTo: payToInput, baseTinybars: baseTinybarsInput };
+  const visibleError = (field: RegistrationField) => (touched[field] || values[field].length > 0) ? errors[field] : '';
+  const ready = authorized && parent?.name && !Object.values(errors).some(Boolean) && skills.length > 0 && !busy;
+
+  function changeField(field: RegistrationField, value: string, setter: (value: string) => void) {
+    setter(value);
+    setTrimmed(current => ({ ...current, [field]: false }));
+  }
+
+  function blurField(field: RegistrationField, setter: (value: string) => void) {
+    const value = values[field];
+    setter(value.trim());
+    setTouched(current => ({ ...current, [field]: true }));
+    if (value !== value.trim()) setTrimmed(current => ({ ...current, [field]: true }));
+  }
+
+  function feedback(field: RegistrationField) {
+    return <>
+      {visibleError(field) && <FieldError className="warn-text">{visibleError(field)}</FieldError>}
+      {(trimmed[field] || values[field] !== values[field].trim()) && <span className="hint-text" role="status">
+        {trimmed[field] ? 'Removed extra spaces at the start or end.' : 'Extra spaces at the start or end will be removed automatically.'}
+      </span>}
+    </>;
+  }
 
   function toggleSkill(skill: string) {
     setSkills(current => current.includes(skill) ? current.filter(s => s !== skill) : [...current, skill]);
@@ -221,30 +283,33 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
             <Button type="button" disabled={access.isFetching || publicAccess.isFetching} onClick={() => { if (isPublicFleet) void publicAccess.refetch(); else void access.refetch(); }}>Recheck access</Button>
           </div>}
           {(authorized || busy) && <>
-          <Field name="label">
+          <Field name="label" invalid={!!visibleError('label')}>
             <FieldLabel>Agent name</FieldLabel>
-            <Input value={label} onValueChange={setLabel} placeholder="notes-alpha" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            <Input value={labelInput} onValueChange={value => changeField('label', value, setLabel)} onBlur={() => blurField('label', setLabel)} placeholder="notes-alpha" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
             <span className="hint-text">Clients will see <strong>{label || 'your-agent'}.{parent.name}</strong>.</span>
-            {label && !labelValid && <span className="warn-text">Choose an unreserved lowercase name with letters, digits or interior hyphens{isPublicFleet ? ' (3–63 characters)' : ''}.</span>}
+            {feedback('label')}
           </Field>
-          <Field name="endpoint">
+          <Field name="endpoint" invalid={!!visibleError('endpoint')}>
             <FieldLabel>Your agent’s public HTTPS address</FieldLabel>
-            <Input value={endpointInput} onValueChange={setEndpoint} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
-            {endpoint && !endpointValid && <span className="warn-text">Enter a public HTTPS address with no spaces inside the URL.</span>}
+            <Input value={endpointInput} onValueChange={value => changeField('endpoint', value, setEndpoint)} onBlur={() => blurField('endpoint', setEndpoint)} placeholder="https://agent.example.com" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            {feedback('endpoint')}
           </Field>
-          <Field name="taskPath">
+          <Field name="taskPath" invalid={!!visibleError('taskPath')}>
             <FieldLabel>Task path</FieldLabel>
-            <Input value={taskPath} onValueChange={setTaskPath} placeholder="/task" disabled={busy} />
+            <Input value={taskPathInput} onValueChange={value => changeField('taskPath', value, setTaskPath)} onBlur={() => blurField('taskPath', setTaskPath)} placeholder="/task" disabled={busy} />
+            {feedback('taskPath')}
           </Field>
-          <Field name="payTo">
+          <Field name="payTo" invalid={!!visibleError('payTo')}>
             <FieldLabel>Payout account · Hedera testnet (optional)</FieldLabel>
-            <Input value={payTo} onValueChange={setPayTo} placeholder="0.0.12345" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            <Input value={payToInput} onValueChange={value => changeField('payTo', value, setPayTo)} onBlur={() => blurField('payTo', setPayTo)} placeholder="0.0.12345" autoCorrect="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+            {feedback('payTo')}
             <span className="hint-text">For paid tasks, enter the account that receives testnet HBAR and have your endpoint return a paid quote. Leave blank for free tasks.</span>
           </Field>
           <details><summary>Optional: advertise a starting rate</summary>
-          <Field name="baseTinybars">
+          <Field name="baseTinybars" invalid={!!visibleError('baseTinybars')}>
             <FieldLabel>Advertised base rate in tinybars (optional)</FieldLabel>
-            <Input value={baseTinybars} onValueChange={setBaseTinybars} placeholder="100000000" inputMode="numeric" disabled={busy} />
+            <Input value={baseTinybarsInput} onValueChange={value => changeField('baseTinybars', value, setBaseTinybars)} onBlur={() => blurField('baseTinybars', setBaseTinybars)} placeholder="100000000" inputMode="numeric" disabled={busy} />
+            {feedback('baseTinybars')}
             <p className="muted-note" style={{ margin: '0.25rem 0 0' }}>
               Informational only — buyers never pay this fixed number. Your agent quotes the real
               price per task in its <code>/quote</code> response, and that dynamic quote is what
@@ -253,12 +318,13 @@ export function MakerMint({ onRegistered, onUseExisting }: { onRegistered: (name
           </Field>
           </details>
           <strong>What can clients hire this agent to do?</strong>
-          <div className="skill-picker" role="group" aria-label="Agent skills">
+          <div className="skill-picker" role="group" aria-label="Agent skills" aria-describedby={!skills.length ? 'registration-skills-error' : undefined}>
             {skillChoices.map(skill => (
               <button key={skill} type="button" className="chip-toggle" data-active={skills.includes(skill)} aria-pressed={skills.includes(skill)}
                 onClick={() => toggleSkill(skill)} disabled={busy}>{skill}</button>
             ))}
           </div>
+          {!skills.length && <span id="registration-skills-error" className="warn-text" role="status">Select at least one capability for your agent.</span>}
           <Button type="button" data-variant="solid" disabled={!ready} onClick={() => void mint()}>
             {busy ? 'Registering…' : 'Register on Sepolia'}
           </Button>

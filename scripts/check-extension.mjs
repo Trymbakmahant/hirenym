@@ -2,7 +2,7 @@
 // Uses a temporary Chrome profile; never opens or changes the user's browser profile.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 
@@ -74,6 +74,70 @@ async function run() {
     throw Error(`Timed out waiting for ${expression}. Panel status: ${status || '(none)'}`);
   }
   const { id } = await call('Extensions.loadUnpacked', { path: resolve('apps/extension/dist') });
+  if (process.argv.includes('--search-only')) {
+    const tab = await page('data:text/html,<title>Search test</title><p>Test article</p>');
+    await evaluate(tab, `(() => {
+      window.searchRequests = [];
+      window.searchTimers = new Map();
+      let timerId = 1000000;
+      const originalSet = window.setTimeout.bind(window), originalClear = window.clearTimeout.bind(window);
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay !== 5000 && delay !== 10000) return originalSet(callback, delay, ...args);
+        const id = ++timerId; searchTimers.set(id, { callback, delay }); return id;
+      };
+      window.clearTimeout = id => { searchTimers.delete(id); originalClear(id); };
+      window.fireSearchTimer = delay => {
+        const entry = [...searchTimers].find(([,timer]) => timer.delay === delay);
+        if (!entry) throw Error('Missing timer: ' + delay);
+        searchTimers.delete(entry[0]); entry[1].callback();
+      };
+      window.chrome = {
+        storage: { sync: { get: async () => ({pinLauncher:true}) }, onChanged: {addListener(){}} },
+        runtime: { id: 'search-test', onMessage: {addListener(){}},
+          sendMessage: () => new Promise(resolve => searchRequests.push(resolve)) }
+      };
+    })()`);
+    await evaluate(tab, await readFile(resolve('apps/extension/dist/content.js'), 'utf8'));
+    const panel = `document.querySelector('#hirepros-host').shadowRoot`;
+    const field = selector => `${panel}.querySelector('${selector}')`;
+    const state = () => evaluate(tab, `({
+      step: ${field('.wrap')}.dataset.step,
+      back: !${field('[data-search-back]')}.hidden,
+      enabled: !${field('[data-route]')}.disabled,
+      task: ${field('[data-task]')}.value,
+      error: ${field('[data-err]')}.textContent,
+      timers: searchTimers.size
+    })`);
+    await evaluate(tab, `${field('[data-bot]')}.click(); ${field('[data-task]')}.value = 'Summarize this article'; ${field('[data-route]')}.click()`);
+    assert.equal((await state()).step, 'finding');
+    assert.equal((await state()).back, false, 'back starts hidden');
+    await evaluate(tab, 'fireSearchTimer(5000)');
+    assert.equal((await state()).back, true, 'back appears at five seconds');
+    assert.ok(await evaluate(tab, `${field('[data-search-back]')}.getBoundingClientRect().height > 0`));
+    await evaluate(tab, `${field('[data-search-back]')}.click()`);
+    assert.equal((await state()).step, 'ask');
+    assert.equal((await state()).task, 'Summarize this article');
+    assert.equal((await state()).timers, 0);
+    await evaluate(tab, `${field('[data-route]')}.click(); searchRequests[0]({error:'Late failure'})`);
+    assert.equal((await state()).step, 'finding', 'old failure does not interrupt a new search');
+    assert.equal((await state()).error, '');
+    await evaluate(tab, 'fireSearchTimer(5000); fireSearchTimer(10000)');
+    assert.equal((await state()).step, 'ask');
+    assert.equal((await state()).enabled, true);
+    assert.match((await state()).error, /10 seconds/);
+    assert.equal((await state()).timers, 0);
+    await evaluate(tab, `window.quote = {data:{candidates:[{
+      name:'test.demo',skill:'research',endpoint:'https://agent.example/task',
+      accepted:0,rejected:0,quote:'Free / request'
+    }],invited:1}}; searchRequests[1](quote)`);
+    assert.equal((await state()).step, 'ask', 'late success does not reopen bids');
+    await evaluate(tab, `${field('[data-route]')}.click(); searchRequests[2](quote)`);
+    assert.equal((await state()).step, 'choose');
+    assert.equal((await state()).back, false);
+    assert.equal((await state()).timers, 0, 'success clears both timers');
+    console.log('Search: 5-second back button, 10-second timeout, retry, stale replies and successful cleanup passed.');
+    return;
+  }
   if (process.argv.includes('--payment-only')) {
     const walletPage = await page(`chrome-extension://${id}/index.html`);
     await wait(walletPage, `document.body.innerText.includes('Create new wallet')`);

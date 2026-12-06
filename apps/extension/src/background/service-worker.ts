@@ -60,7 +60,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         ? registryOrigin : __REGISTRY_ORIGIN__;
       const res = await fetch(`${origin}/api/ext/${msg.path}`, {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(msg.body), signal: AbortSignal.timeout(200000)
+        body: JSON.stringify(msg.body), signal: AbortSignal.timeout(msg.path === 'route' ? 10000 : 200000)
       });
       if (msg.path==='hcs-review' && res.status===404) throw Error('This registry needs the HCS update. No rating was saved. Retry after deployment.');
       const data = await res.json();
