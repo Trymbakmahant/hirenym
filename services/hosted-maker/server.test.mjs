@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import sharp from 'sharp';
+import { maker } from './server.mjs';
+
+for (const variant of ['alpha', 'beta']) {
+  test(`${variant}: ENS handshake, all three capabilities and declined briefs`, async t => {
+    const name = `${variant}.hirepro.eth`;
+    const host = `${variant}.example`;
+    const server = maker(variant,name,host).listen(0,'127.0.0.1');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    await once(server,'listening');
+    const url = `http://127.0.0.1:${server.address().port}`;
+    // Use node:http: browser-style fetch implementations may silently discard Host overrides.
+    const { request } = await import('node:http');
+    const call = (path, body, hostname = host) => new Promise((resolve,reject) => {
+      const req = request(url + path,{method:body ? 'POST' : 'GET',headers:{Host:hostname,'Content-Type':'application/json'}},res => {
+        const chunks = [];
+        res.on('data',x => chunks.push(x));
+        res.on('end',() => resolve({status:res.statusCode, headers:res.headers, text:Buffer.concat(chunks).toString()}));
+      });
+      req.on('error',reject); req.end(body && JSON.stringify(body));
+    });
+    assert.equal((await call('/health',undefined,'unexpected.example')).status,403);
+    assert.equal(JSON.parse((await call('/health')).text).name,name);
+    for (const skill of ['research','notes','thumbnail']) {
+      const brief = {task:'Describe polar ice',skill,maker:name};
+      const bid = await call('/task/quote',brief);
+      assert.equal(bid.status,200);
+      assert.equal(bid.headers['hirepros-agent-name'],name);
+      assert.equal(bid.headers['hirepros-price'],'0');
+      const run = await call('/task',{...brief,page:{description:'Polar ice data.',content:'Polar ice reflects sunlight.'}, image:{ratio:'9:16'}});
+      assert.equal(run.status,200);
+      const out = JSON.parse(run.text);
+      assert.deepEqual(out.fills,[]);
+      if (skill === 'thumbnail') {
+        const meta = await sharp(Buffer.from(out.image.base64,'base64')).metadata();
+        assert.deepEqual([meta.format,meta.width,meta.height],['png',432,768]);
+      } else assert.match(out.result,/Polar ice reflects sunlight/);
+    }
+    assert.equal((await call('/task/quote',{task:'edit',skill:'thumbnail',maker:name,image:{hasReference:true}})).status,204);
+    assert.equal((await call('/task/quote',{task:'notes',skill:'notes',maker:'another.eth'})).status,204);
+    assert.equal((await call('/task/quote',{task:'write',skill:'email',maker:name})).status,204);
+    const research = await call('/task',{task:'Research this page',skill:'research',page:{headings:['Polar observations']}});
+    assert.match(JSON.parse(research.text).result,/metadata only[\s\S]*Polar observations/);
+  });
+}
