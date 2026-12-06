@@ -12,7 +12,7 @@ const accountFormat = /^0\.0\.[1-9]\d{0,18}$/;
 type Vault = { cipher: string; iv: string; salt: string };
 type Policy = { maxPerPaymentTinybars: string; maxPerDayTinybars: string };
 type Spend = { t: number; amount: string };
-export type TaskEntry = { id: string; t: number; agent: string; skill: string; amount: string };
+export type TaskEntry = { id: string; t: number; agent: string; skill: string; amount: string; reviewUrl?:string };
 
 type WalletStore = {
   walletVault?: Vault; walletAccount?: string; walletPass?: { hash: string; salt: string };

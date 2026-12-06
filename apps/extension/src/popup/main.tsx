@@ -22,6 +22,12 @@ async function wallet<T>(op:string, fields:Record<string,unknown> = {}):Promise<
   if (!r || r.error) throw Error(r?.error || 'Wallet unavailable.');
   return r.data;
 }
+const gearIcon = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+  </svg>
+);
 function Popup() {
   const [s,setS] = useState<Status>(), [view,setView] = useState<View>('home'), [busy,setBusy] = useState(false);
   const [pass,setPass] = useState(''), [repeat,setRepeat] = useState(''), [secret,setSecret] = useState('');
@@ -56,71 +62,131 @@ function Popup() {
     try { await fn(); } catch(e) {setError(e instanceof Error ? e.message : 'Action failed.');}
     finally {setPass('');setRepeat('');setBusy(false);}
   }
+  function openSettings() {
+    if (!s) return;
+    if (view === 'settings' || view === 'backup') { go('home'); return; }
+    go('settings');
+    setLimit(hbar(s.policy.maxPerPaymentTinybars));
+    setDaily(hbar(s.policy.maxPerDayTinybars));
+  }
   const id = s?.accountId || s?.alias || '';
-  const password = (label='Wallet passcode') => <label>{label}<input type="password" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)} required /></label>;
+  const password = (label='Wallet passcode', autoFocus = false) => (
+    <label>{label}<input type="password" autoComplete="off" autoFocus={autoFocus} value={pass} onChange={e=>setPass(e.target.value)} required /></label>
+  );
   const back = <button type="button" className="quiet" onClick={()=>go('home')}>Back to wallet</button>;
-  const button = (text:string,action:()=>Promise<void>,style='primary') => <button type="button" className={style} disabled={busy} onClick={()=>void act(action)}>{text}</button>;
+  const button = (text:string,action:()=>Promise<void>,style='primary',submit=false) => (
+    <button type={submit ? 'submit' : 'button'} className={style} disabled={busy} onClick={submit ? undefined : ()=>void act(action)}>{text}</button>
+  );
   const tasks = s?.tasks || [];
-  return <main><header><b className="brand"><span className="mark">H</span> HirePros</b><small className="tag">HEDERA TESTNET</small></header>
+  const canOpenSettings = Boolean(s?.configured && s.unlocked);
+  const inSettings = view === 'settings' || view === 'backup';
+  return <main><header><b className="brand"><span className="mark">H</span> HirePros</b><div className="hd-right"><small className="tag">HEDERA TESTNET</small>{canOpenSettings && (
+    <button type="button" className="icon-btn" onClick={openSettings} aria-label="Wallet settings" aria-current={inSettings ? 'page' : undefined} title="Wallet settings">
+      {gearIcon}<span className="sr-only">Wallet settings</span>
+    </button>
+  )}</div></header>
     <fieldset className="screen" disabled={busy}>
     {!s ? <h2>Opening wallet…</h2> : !s.configured ? <>
       <small>01 / WALLET IDENTITY</small><h1>{view === 'import' ? 'Bring your wallet.' : view === 'create' ? 'Make it yours.' : 'Your agent wallet.'}</h1>
       {view !== 'import' && view !== 'create' ? <><p>One testnet identity to hire agents, approve HBAR payments and keep track of your work.</p>
-        <button className="primary" onClick={()=>go('create')}>Create new wallet</button><button onClick={()=>go('import')}>Import existing wallet</button></> : <>
-        <p>{view==='create' ? 'Generate a key on this device. No funds or email required.' : 'Restore a single-key Hedera testnet wallet. Your private key stays on this device.'}</p>
-        {view==='import' && <><label>Account ID (optional for ECDSA)<input value={account} onChange={e=>setAccount(e.target.value)} placeholder="0.0.12345" /></label>
-          <label>Private key · DER hex<input type="password" value={secret} autoComplete="off" onChange={e=>setSecret(e.target.value)} /></label></>}
-        {password('New passcode · 8+ characters')}<label>Confirm passcode<input type="password" value={repeat} onChange={e=>setRepeat(e.target.value)} /></label>
-        {button(view==='create'?'Create encrypted wallet':'Import encrypted wallet',async()=>{
+        <button className="primary" onClick={()=>go('create')}>Create new wallet</button><button onClick={()=>go('import')}>Import existing wallet</button></> : (
+        <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{
           if(pass!==repeat || pass.length<8) throw Error('Enter matching passcodes of at least eight characters.');
           await wallet(view==='create'?'create':'setup',{passcode:pass,accountId:account.trim(),privateKey:secret.trim()});
           go('home'); await refresh(); void readBalance();setMessage('Wallet ready. Back up your key in Wallet settings.');
-        })}{back}</>}
-    </> : !s.unlocked ? <>
-      <small>VAULT / LOCKED</small><h1>Welcome back.</h1><p>Unlock your wallet to view your balance and activity.</p>{password()}
-      {button('Unlock wallet',async()=>{await wallet('unlock',{passcode:pass});go('home');await refresh();void readBalance();})}
-      {bound && button('Unlock with passkey',async()=>{await wallet('unlock',{passcode:await usePasskey()});go('home');await refresh();void readBalance();},'secondary')}
-    </> : s.pending ? <>
-      <small>X402 / PAYMENT REQUEST</small><h1>Review payment.</h1><h2>{hbar(s.pending.amount)} HBAR</h2>
-      <p>{s.pending.agent}<br/>{s.pending.origin}</p><label>Testnet recipient<code>{s.pending.payTo}</code></label>{BigInt(s.pending.amount)>BigInt(s.policy.maxPerPaymentTinybars) && password()}
-      {button('Approve payment',async()=>{await wallet('approve',{id:s.pending!.id,passcode:pass});await refresh();setMessage('Approved. Return to the page.');})}
-      {button('Decline',async()=>{await wallet('reject');await refresh();},'secondary')}
-    </> : view==='receive' ? <>
+        });}}>
+          <p>{view==='create' ? 'Generate a key on this device. No funds or email required.' : 'Restore a single-key Hedera testnet wallet. Your private key stays on this device.'}</p>
+          {view==='import' && <><label>Account ID (optional for ECDSA)<input value={account} onChange={e=>setAccount(e.target.value)} placeholder="0.0.12345" /></label>
+            <label>Private key · DER hex<input type="password" value={secret} autoComplete="off" onChange={e=>setSecret(e.target.value)} /></label></>}
+          {password('New passcode · 8+ characters', view === 'create')}<label>Confirm passcode<input type="password" value={repeat} onChange={e=>setRepeat(e.target.value)} required /></label>
+          {button(view==='create'?'Create encrypted wallet':'Import encrypted wallet',async()=>{},'primary',true)}{back}
+        </form>
+      )}
+    </> : !s.unlocked ? (
+      <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{await wallet('unlock',{passcode:pass});go('home');await refresh();void readBalance();});}}>
+        <small>VAULT / LOCKED</small><h1>Welcome back.</h1><p>Unlock your wallet to view your balance and activity.</p>{password('Wallet passcode', true)}
+        {button('Unlock wallet',async()=>{},'primary',true)}
+        {bound && button('Unlock with passkey',async()=>{await wallet('unlock',{passcode:await usePasskey()});go('home');await refresh();void readBalance();},'secondary')}
+      </form>
+    ) : s.pending ? (
+      <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{await wallet('approve',{id:s.pending!.id,passcode:pass});await refresh();setMessage('Approved. Return to the page.');});}}>
+        <small>X402 / PAYMENT REQUEST</small><h1>Review payment.</h1><h2>{hbar(s.pending.amount)} HBAR</h2>
+        <p>{s.pending.agent}<br/>{s.pending.origin}</p><label>Testnet recipient<code>{s.pending.payTo}</code></label>{BigInt(s.pending.amount)>BigInt(s.policy.maxPerPaymentTinybars) && password('Wallet passcode', true)}
+        {button('Approve payment',async()=>{},'primary',true)}
+        {button('Decline',async()=>{await wallet('reject');await refresh();},'secondary')}
+      </form>
+    ) : view==='receive' ? <>
       <small>INBOUND / TESTNET ONLY</small><h1>Receive HBAR.</h1><p>{s.accountId?'Send only testnet HBAR to this wallet.':'Send testnet HBAR to this EVM address to activate the account. After funding, refresh the balance for your numeric account ID.'}</p>
       <code>{id}</code>{button('Copy receive address',async()=>{await navigator.clipboard.writeText(id);setMessage('Address copied.');})}{back}
-    </> : view==='send' || view==='review' ? <>
-      <small>OUTBOUND / HBAR</small><h1>{view==='send'?'Send funds.':'Confirm transfer.'}</h1>
-      {view==='send'? <><label>Testnet recipient<input value={recipient} onChange={e=>setRecipient(e.target.value)} placeholder="0.0.12345 or 0x…" /></label>
-        <label>Amount in HBAR<input inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0.00" /></label>
-        {button('Review transfer',async()=>{if(!/^(0\.0\.[1-9]\d{0,18}|0x[a-fA-F0-9]{40})$/.test(recipient.trim()) || BigInt(tiny(amount))<=0n) throw Error('Check recipient and amount.');go('review');})}</> :
-        <><h2>{hbar(tiny(amount))} HBAR</h2><code>{recipient.trim()}</code><p>Hedera testnet only. Network fee extra (maximum 1 HBAR). Transfers cannot be reversed.</p>{password()}
-        {button('Confirm and send',async()=>{const tx=await wallet<string>('send',{recipient:recipient.trim(),amount:tiny(amount),passcode:pass});go('home');setRecipient('');setAmount('');setMessage(`Transfer confirmed: ${tx}`);void readBalance();})}</>}{back}
-    </> : view==='settings' || view==='backup' ? <>
-      <small>VAULT / CONTROLS</small><h1>{view==='backup'?'Back up your key.':'Wallet settings.'}</h1>
-      {view==='backup'? <><p>Anyone with this key can spend your funds. Store it offline with your account ID. Never share it with an agent.</p><code>{id}</code>
-        {secret?<><code className="sensitive">{secret}</code><button onClick={()=>go('home')}>Hide key and finish</button></>:<>{password()}{button('Reveal private key',async()=>{setSecret(await wallet<string>('export',{passcode:pass}));})}</>}</> :
-        <><button onClick={()=>go('backup')}>Back up private key</button>
-        {password('Passcode to enable a device passkey')}{button(bound?'Replace device passkey':'Enable device passkey',async()=>{
+    </> : view==='send' || view==='review' ? (
+      <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{
+        if (view === 'send') {
+          if(!/^(0\.0\.[1-9]\d{0,18}|0x[a-fA-F0-9]{40})$/.test(recipient.trim()) || BigInt(tiny(amount))<=0n) throw Error('Check recipient and amount.');
+          go('review'); return;
+        }
+        const tx=await wallet<string>('send',{recipient:recipient.trim(),amount:tiny(amount),passcode:pass});
+        go('home');setRecipient('');setAmount('');setMessage(`Transfer confirmed: ${tx}`);void readBalance();
+      });}}>
+        <small>OUTBOUND / HBAR</small><h1>{view==='send'?'Send funds.':'Confirm transfer.'}</h1>
+        {view==='send'? <><label>Testnet recipient<input value={recipient} onChange={e=>setRecipient(e.target.value)} placeholder="0.0.12345 or 0x…" required /></label>
+          <label>Amount in HBAR<input inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0.00" required /></label>
+          {button('Review transfer',async()=>{},'primary',true)}</> :
+          <><h2>{hbar(tiny(amount))} HBAR</h2><code>{recipient.trim()}</code><p>Hedera testnet only. Network fee extra (maximum 1 HBAR). Transfers cannot be reversed.</p>{password('Wallet passcode', true)}
+          {button('Confirm and send',async()=>{},'primary',true)}</>}{back}
+      </form>
+    ) : view==='backup' ? (
+      <form className="screen" onSubmit={e=>{e.preventDefault();if(!secret)void act(async()=>{setSecret(await wallet<string>('export',{passcode:pass}));});}}>
+        <small>VAULT / RECOVERY</small><h1>Back up your key.</h1>
+        <p>Anyone with this key can spend your funds. Store it offline with your account ID. Never share it with an agent.</p><code>{id}</code>
+        {secret?<><code className="sensitive">{secret}</code><button type="button" onClick={()=>go('home')}>Hide key and finish</button></>:<>{password('Wallet passcode', true)}{button('Reveal private key',async()=>{},'primary',true)}</>}
+        {back}
+      </form>
+    ) : view==='settings' ? <>
+      <small>VAULT / CONTROLS</small><h1>Wallet settings.</h1>
+      <div className="setting-card">
+        <h3>Security &amp; recovery</h3>
+        <button type="button" onClick={()=>go('backup')}>Back up private key</button>
+        <form className="screen" onSubmit={e=>{e.preventDefault();void act(async()=>{
           await wallet('unlock',{passcode:pass});await enrollPasskey(id,pass);setBound(true);setMessage('Passkey enabled.');
-        },'secondary')}
-        <details><summary>Payment limits &amp; tools</summary><label>Re-enter passcode above · HBAR<input value={limit} onChange={e=>setLimit(e.target.value)} /></label>
-        <label>Daily x402 limit · HBAR<input value={daily} onChange={e=>setDaily(e.target.value)} /></label>
-        {button('Save limits',async()=>{await wallet('policy',{maxPerPaymentTinybars:tiny(limit),maxPerDayTinybars:tiny(daily)});setMessage('Limits saved.');},'secondary')}
+        });}}>
+          {password('Passcode to enable a device passkey')}
+          {button(bound?'Replace device passkey':'Enable device passkey',async()=>{},'secondary',true)}
+        </form>
+      </div>
+      <form className="setting-card" onSubmit={e=>{e.preventDefault();void act(async()=>{
+        await wallet('policy',{maxPerPaymentTinybars:tiny(limit),maxPerDayTinybars:tiny(daily)});setMessage('Limits saved.');
+      });}}>
+        <h3>Spending limits</h3>
+        <p>Auto-sign within the per-payment cap while unlocked. Larger amounts ask for approval.</p>
+        <label>Auto-approve per payment · HBAR<input inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)} required /></label>
+        <label>Daily x402 limit · HBAR<input inputMode="decimal" value={daily} onChange={e=>setDaily(e.target.value)} required /></label>
+        {button('Save limits',async()=>{},'secondary',true)}
+      </form>
+      <form className="setting-card" onSubmit={e=>{e.preventDefault();void act(async()=>{
+        const u=new URL(origin);if(u.origin!==origin || !(u.protocol==='https:' || origin==='http://127.0.0.1:4173'))throw Error('Use an HTTPS origin or the local registry.');
+        await chrome.storage.sync.set({registryOrigin:origin});setMessage('Registry saved.');
+      });}}>
+        <h3>Field bot &amp; registry</h3>
         <label className="pin"><input type="checkbox" checked={pinned} onChange={e=>{setPinned(e.target.checked);void chrome.storage.sync.set({pinLauncher:e.target.checked});}}/> Pin field bot on pages</label>
-        <label>Registry origin<input value={origin} onChange={e=>setOrigin(e.target.value)}/></label>
-        {button('Save registry',async()=>{const u=new URL(origin);if(u.origin!==origin || !(u.protocol==='https:' || origin==='http://127.0.0.1:4173'))throw Error('Use an HTTPS origin or the local registry.');await chrome.storage.sync.set({registryOrigin:origin});setMessage('Registry saved.');},'secondary')}
-        {button('Remove wallet from device',async()=>{if(!confirm('Remove the key and task history from this browser? Only continue if you have backed up your key.'))return;await wallet('forget');setBound(false);go('home');await refresh();},'quiet')}</details></>}{back}
+        <label>Registry origin<input value={origin} onChange={e=>setOrigin(e.target.value)} required /></label>
+        {button('Save registry',async()=>{},'secondary',true)}
+      </form>
+      <div className="setting-card">
+        <h3>Reset device wallet</h3>
+        {button('Remove wallet from device',async()=>{if(!confirm('Remove the key and task history from this browser? Only continue if you have backed up your key.'))return;await wallet('forget');setBound(false);go('home');await refresh();},'danger')}
+      </div>
+      {back}
     </> : <>
       <section className="balance"><div className="strip"><small>AVAILABLE BALANCE</small><button className="invert" onClick={()=>void readBalance()}>Refresh</button></div>
         <h1>{balance ?? '…'} <em>HBAR</em></h1><code>{s.accountId || 'Not funded yet'}</code></section>
       <div className="actions"><button disabled={!s.accountId} onClick={()=>go('send')}>↗ Send</button><button onClick={()=>go('receive')}>↙ Receive</button></div>
       <button className="launch" onClick={()=>void act(async()=>{const r=await chrome.runtime.sendMessage({kind:'open-panel'});if(r?.error)throw Error(r.error);window.close();})}><small>FIELD BOT / TOOLS</small>Hire an agent <b>↗</b></button>
-      <nav><button onClick={()=>{go('settings');setLimit(hbar(s.policy.maxPerPaymentTinybars));setDaily(hbar(s.policy.maxPerDayTinybars));}}>Wallet settings</button>
-        {button('Lock',async()=>{await wallet('lock');go('home');await refresh();},'quiet')}</nav>
+      <nav><span></span>{button('Lock',async()=>{await wallet('lock');go('home');await refresh();},'quiet')}</nav>
       <section className="activity"><small>USAGE / THIS DEVICE</small><h2>Task activity</h2>
         <p>{tasks.length} completed · {hbar(String(tasks.reduce((n,t)=>n+BigInt(t.amount),0n)))} HBAR paid in x402</p>
         {!tasks.length?<p className="empty">No tasks yet. Open the field bot on a webpage to hire your first agent.</p>:
-          tasks.slice(0,count).map(t=><article key={t.id}><div><strong>{t.skill}</strong><small>{t.agent}</small></div><div>{t.amount==='0'?'Free':`${hbar(t.amount)} HBAR`}<small>{new Date(t.t).toLocaleDateString()}</small></div></article>)}
+          tasks.slice(0,count).map(t=><article key={t.id}><div><strong>{t.skill}</strong><small>{t.agent}</small>
+            {t.reviewUrl && <button onClick={()=>void chrome.tabs.create({url:t.reviewUrl})}>Review on Sepolia</button>}</div><div>{t.amount==='0'?'Free':`${hbar(t.amount)} HBAR`}<small>{new Date(t.t).toLocaleDateString()}</small></div></article>)}
         {count<tasks.length && <button onClick={()=>setCount(count+10)}>Show more tasks</button>}</section>
     </>}
     </fieldset>{busy && <p role="status">Working…</p>}{error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}

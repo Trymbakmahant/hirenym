@@ -16,6 +16,7 @@ export interface Agent {
 }
 export interface Listing extends Agent {
   managed: boolean; enabled: boolean; completed: number; accepted: number; rejected: number;
+  ratingSource?: 'sepolia' | 'unavailable';
 }
 export interface RunRecord {
   id: string;
@@ -64,7 +65,7 @@ export interface Snapshot {
   demo: boolean; agents: Listing[];
   localAgents?: boolean;
 }
-export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number }
+export interface Route { name: string; endpoint: string; skill: Skill; accepted: number; rejected: number; ratingSource?: Listing['ratingSource'] }
 // The x402 exact-payment requirement a paid maker validated at quote time. The buyer's
 // wallet signs against exactly this object; the bid ticket already binds the price.
 export interface PaymentRequirement {
@@ -80,6 +81,7 @@ export interface TaskResult {
   image?: ImageArtifact;
 }
 export interface ExtensionRun extends TaskResult {
+  onchainReview?: boolean;
   id: string; name: string; skill: Skill; accepted: number; rejected: number; score: number;
   payment?: PaymentReceipt;
 }
@@ -103,7 +105,8 @@ export function classify(text: string, page?: PageContext): Skill {
 export function localSkill(skill: Skill): Skill {
   return skill === 'research' ? 'notes' : skill === 'email' || skill === 'video' ? 'form' : skill;
 }
-export const score = (a: Listing) => (a.accepted + 1) / (a.accepted + a.rejected + 2);
+export const score = (a: Listing) => a.ratingSource && a.accepted+a.rejected > 0
+  ? a.accepted/(a.accepted+a.rejected) : (a.accepted + 1) / (a.accepted + a.rejected + 2);
 /** A maker matches a requested capability when it is any of its declared skills. */
 export function offersSkill(agent: { skill: Skill; skills?: Skill[] }, skill: Skill): boolean {
   return agent.skills ? agent.skills.includes(skill) : agent.skill === skill;

@@ -119,7 +119,8 @@ export class Directory {
   hasLedgerTx(direction: NewLedgerEntry['direction'], txId: string) {
     return !!this.db.prepare('SELECT 1 FROM ledger WHERE direction=? AND tx_id=? LIMIT 1').get(direction, txId);
   }
-  addLedgerEntry(entry: NewLedgerEntry): LedgerEntry {
+  addLedgerEntry(entry: NewLedgerEntry): LedgerEntry | undefined {
+    if (this.hasLedgerTx(entry.direction,entry.txId)) return undefined;
     const record: LedgerEntry = {
       id: randomUUID(),
       createdAt: Date.now(),

@@ -3,14 +3,14 @@ import { createReadStream, mkdirSync, readFileSync, writeFileSync, statSync } fr
 import { parseAbi, isAddress, isAddressEqual, getAddress, keccak256, stringToBytes, zeroAddress, type Address } from 'viem';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { classify, isSkill, localSkill, offersSkill, rankedAgents, score, selectAgent, type Candidate, type HealthCheck } from '../../packages/contracts/tasks.js';
 import { parsePageContext } from '../../packages/contracts/page.js';
 import { imageBrief } from '../../packages/contracts/image.js';
 import { documentInfo, maxDocumentBytes } from '../../packages/contracts/document.js';
 import { extractDocument } from './document.js';
 import { discoverAgents, resolveAgent, sepoliaClient, taskAgent } from '../../sponsors/ensv2.js';
-import { Directory } from './directory.js';
+import { openRegistryDb, PgDirectory } from './postgres.js';
+import { chainListings, reviewReceipts } from './ratings.js';
 import { dispatch, probeAgent, requestQuote } from './dispatch.js';
 import { hederaPriceDisplay, hederaRequirementValid, hederaAudit, hederaAuditTopicConfigured } from '../../sponsors/hedera.js';
 
@@ -23,7 +23,15 @@ const hostedFleet = {
 const demo = process.argv.includes('--demo');
 const localAgents = demo && process.argv.includes('--local-agents');
 mkdirSync('.data', { recursive: true });
-const directory = new Directory(new DatabaseSync(process.env.DB_PATH || `.data/${localAgents ? 'local-agents' : demo ? 'sandbox' : 'sepolia'}.sqlite`), demo, localAgents);
+async function sandbox() {
+  if (!localOperator) throw Error('Sandbox is local only. Remove --demo to start the hosted registry.');
+  const {DatabaseSync} = await import('node:sqlite');
+  const {Directory} = await import('./directory.js');
+  return new Directory(new DatabaseSync(process.env.DB_PATH || `.data/${localAgents ? 'local-agents' : 'sandbox'}.sqlite`), true, localAgents);
+}
+const liveDirectory = demo ? undefined : new PgDirectory(await openRegistryDb());
+const directory = liveDirectory ?? await sandbox();
+const reviews = reviewReceipts(liveDirectory, demo ? undefined : process.env.HIREPROS_RATINGS_ATTESTOR_KEY);
 const webDir = resolve('landing/out');
 const assetsDir = resolve(webDir, '_next/static');
 const pages = new Map([['/', 'index.html'], ['/dashboard', 'dashboard.html'], ['/privacy', 'privacy.html']]);
@@ -67,6 +75,7 @@ createServer(async (req, res) => {
         return createReadStream(file).on('error', () => res.destroy()).pipe(res);
       }
     }
+    if (path === '/api/ratings-config' && req.method === 'GET') return reply(200, {signingEnabled:reviews.enabled});
     let owner = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9-]{36})(?:;|$)/)?.[1];
     if (!owner) {
       owner = randomUUID();
@@ -78,7 +87,8 @@ createServer(async (req, res) => {
         'Access-Control-Allow-Headers': 'Content-Type' });
       return res.end();
     }
-    if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: directory.list(owner) });
+    const listings = async () => demo ? directory.list(owner!) : chainListings(await directory.list(owner!));
+    if (path === '/api/dashboard' && req.method === 'GET') return reply(200, { demo, localAgents, agents: await listings() });
     if (path === '/api/parent-config' && req.method === 'GET') {
       // The operator's ENSv2 parent configuration, written by scripts/ens-setup.ts.
       // The mint UI needs the parent name and its UserRegistry address; nothing secret here.
@@ -137,13 +147,13 @@ createServer(async (req, res) => {
       }
     }
     if (path === '/api/analytics' && req.method === 'GET') {
-      const agents = directory.list(owner);
-      const ledger = directory.listLedger();
+      const agents = await listings();
+      const ledger = await directory.listLedger();
       return reply(200, {
         demo,
         localAgents,
         agents,
-        recentRuns: directory.recentRuns(),
+        recentRuns: await directory.recentRuns(),
         ledger,
         manualLedgerEnabled: localOperator,
         readiness: {
@@ -170,21 +180,26 @@ createServer(async (req, res) => {
       chunks.push(chunk);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (path === '/api/review-receipt') {
+      if (demo || typeof body.secret !== 'string' || !/^[0-9a-f]{64}$/.test(body.secret) || !isAddress(body.buyer))
+        return reply(400,{error:'A completed job receipt and Sepolia wallet are required.'});
+      return reply(200, await reviews.redeem(body.secret,getAddress(body.buyer)));
+    }
     if (path === '/api/register') {
       if (Object.keys(body).join() !== 'name') return reply(400, { error: 'Submit only an ENS name.' });
       if (demo) return reply(409, { error: 'Sandbox is isolated. Use live mode to register an ENS name.' });
       const card = await live(body.name);
-      directory.save(card); directory.manage(owner, card.name, true);
+      await directory.save(card); await directory.manage(owner, card.name, true);
       return reply(201, card);
     }
     if (path === '/api/discover') {
       if (Object.keys(body).join() !== 'name') return reply(400, { error: 'Submit only an ENS parent name.' });
       if (demo) return reply(409, { error: 'Sandbox is isolated. Use live mode to discover ENS subnames.' });
       const fleet = await discoverAgents(body.name);
-      for (const agent of fleet.agents) { directory.save(agent); directory.manage(owner, agent.name, true); }
+      for (const agent of fleet.agents) { await directory.save(agent); await directory.manage(owner, agent.name, true); }
       return reply(200, fleet);
     }
-    const list = directory.list(owner);
+    const list = ['/api/route','/api/run','/api/ext/route','/api/ext/run'].includes(path) ? await listings() : await directory.list(owner);
     if (path === '/api/health-check') {
       const targets = list.slice(0, 24);
       const checks: HealthCheck[] = [];
@@ -214,21 +229,24 @@ createServer(async (req, res) => {
         || (!/^0\.0\.[1-9]\d*@\d+\.\d+$/.test(txId) && !/^0x[0-9a-fA-F]{64}$/.test(txId))) {
         return reply(400, { error: 'Provide valid direction, agent, positive tinybars, counterparty, purpose, and Hedera transaction ID.' });
       }
-      return reply(201, directory.addLedgerEntry({ direction, agentName, amountTinybars, counterparty, purpose, txId }));
+      const entry = await directory.addLedgerEntry({ direction, agentName, amountTinybars, counterparty, purpose, txId });
+      return entry ? reply(201, entry) : reply(409, {error:'Transaction already recorded.'});
     }
     if (path === '/api/manage') {
       if (!list.some(a => a.name === body.name) || typeof body.enabled !== 'boolean') return reply(400, { error: 'Unknown listing.' });
-      directory.manage(owner, body.name, body.enabled);
+      await directory.manage(owner, body.name, body.enabled);
       return reply(200, { ok: true });
     }
     if (path === '/api/rate') {
-      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !directory.rate(owner, body.id, body.verdict)) {
+      if (!demo) return reply(409,{error:'Use your completed-job receipt to publish a Sepolia review.'});
+      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !await directory.rate(owner, body.id, body.verdict)) {
         return reply(409, { error: 'Feedback not available for this job.' });
       }
       return reply(200, { ok: true });
     }
     if (path === '/api/ext/rate') {
-      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !directory.rate(owner, body.id, body.verdict)) {
+      if (!demo) return reply(409,{error:'Use your completed-job receipt to publish a Sepolia review.'});
+      if (typeof body.id !== 'string' || !['accept','reject'].includes(body.verdict) || !await directory.rate(owner, body.id, body.verdict)) {
         return reply(409, { error: 'Feedback not available for this job.' });
       }
       return reply(200, { ok: true });
@@ -261,7 +279,7 @@ createServer(async (req, res) => {
             if (!bid || !offersSkill(maker, skill)) return;
             const expiry = Date.now() + 300000;
             candidates.push({ name: maker.name, endpoint: maker.endpoint, skill, accepted: listing.accepted,
-              rejected: listing.rejected, score: score(listing), quote: bid.quote,
+              rejected: listing.rejected, ratingSource:listing.ratingSource, score: score(listing), quote: bid.quote,
               ...(bid.requirements ? { paymentRequirements: bid.requirements as Candidate['paymentRequirements'] } : {}),
               ticket: `${expiry}.${sign(maker.name, maker.endpoint, expiry, bid.quote, maker.payTo)}` });
           }));
@@ -273,7 +291,7 @@ createServer(async (req, res) => {
       const chosen = matches.find(agent => agent.name === body.name);
       if (!chosen) return reply(409, { error: 'Selected agent is no longer available. Preview again.' });
       const current = chosen.demo ? chosen : await live(chosen.name);
-      directory.save(current);
+      await directory.save(current);
       if (!offersSkill(current, skill)) return reply(409, { error: 'Maker capability changed. Preview again.' });
       if (body.name !== current.name || body.endpoint !== current.endpoint) {
         return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
@@ -297,20 +315,20 @@ createServer(async (req, res) => {
       const started = Date.now();
       const output = await dispatch(current, body.task, page, image, sourceText, payment,
         doc ? { format: doc.format, bytes: doc.bytes } : undefined, skill);
-      const id = directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
-      if (payment && output.payment && !directory.hasLedgerTx('revenue', output.payment.transaction)) {
-        directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: output.payment.amount ?? '0',
+      const id = await directory.record(owner, current.name, { channel: 'extension', quote: body.quote, latencyMs: Date.now() - started });
+      if (payment && output.payment) {
+        const entry = await directory.addLedgerEntry({ direction: 'revenue', agentName: current.name, amountTinybars: output.payment.amount ?? '0',
           counterparty: output.payment.payer || 'unknown payer', purpose: `Paid ${skill} run via extension`, txId: output.payment.transaction });
-        void hederaAudit({ jobId: id, direction: 'revenue', amountTinybars: output.payment.amount ?? '0',
+        if (entry) void hederaAudit({ jobId: id, direction: 'revenue', amountTinybars: output.payment.amount ?? '0',
           counterparty: output.payment.payer || 'unknown', txId: output.payment.transaction });
       }
-      if (payment && output.inputCost && !directory.hasLedgerTx('cost', output.inputCost.txId)) {
-        directory.addLedgerEntry({ direction: 'cost', agentName: current.name, amountTinybars: output.inputCost.amount,
+      if (payment && output.inputCost) {
+        const entry = await directory.addLedgerEntry({ direction: 'cost', agentName: current.name, amountTinybars: output.inputCost.amount,
           counterparty: output.inputCost.supplier, purpose: `Input supplier payment for ${skill} run`, txId: output.inputCost.txId });
-        void hederaAudit({ jobId: id, direction: 'cost', amountTinybars: output.inputCost.amount,
+        if (entry) void hederaAudit({ jobId: id, direction: 'cost', amountTinybars: output.inputCost.amount,
           counterparty: output.inputCost.supplier, txId: output.inputCost.txId });
       }
-      return reply(200, { ...output, id, name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
+      return reply(200, { ...output, id, reviewSecret:await reviews.issue(id,current.name), name: current.name, skill, accepted: chosen.accepted, rejected: chosen.rejected, score: score(chosen) });
     }
     if (!['/api/route', '/api/run'].includes(path)) return reply(404, { error: 'Not found.' });
     if (typeof body.task !== 'string' || !body.task.trim() || body.task.length > 4000) return reply(400, { error: 'Enter a task (1-4000 characters).' });
@@ -320,15 +338,16 @@ createServer(async (req, res) => {
     const best = selectAgent(list, skill);
     if (!best) return reply(404, { error: `No enabled ${skill} agent. Register or enable a matching maker.` });
     const current = best.demo ? best : await live(best.name);
-    directory.save(current);
+    await directory.save(current);
     if (!offersSkill(current, skill)) return reply(409, { error: 'Maker capability changed. Preview again.' });
-    if (path === '/api/route') return reply(200, { ...current, accepted: best.accepted, rejected: best.rejected });
+    if (path === '/api/route') return reply(200, { ...current, accepted: best.accepted, rejected: best.rejected, ratingSource:best.ratingSource });
     if (body.name !== current.name || body.endpoint !== current.endpoint) {
       return reply(409, { error: 'Route changed. Preview the new destination before continuing.' });
     }
     const started = Date.now();
     const output = await dispatch(current, body.task, undefined, undefined, undefined, undefined, undefined, skill);
-    return reply(200, { ...output, id: directory.record(owner, current.name, { channel: 'console', latencyMs: Date.now() - started }) });
+    const id = await directory.record(owner, current.name, { channel: 'console', latencyMs: Date.now() - started });
+    return reply(200, { ...output, id, reviewSecret:await reviews.issue(id,current.name) });
   } catch (e) {
     const safe = e instanceof Error && e.constructor === Error && !e.cause && e.message.length < 120;
     reply(400, { error: safe ? e.message : 'Request failed. Check the maker endpoint and ENS configuration.' });

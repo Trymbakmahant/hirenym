@@ -1,6 +1,5 @@
 # Render blueprint: the HirePros registry (API + maker console) as a single web service.
-# SQLite lives on the instance filesystem — free tier is ephemeral, so agent listings and
-# ratings and ledger reset on redeploy. The hosted parent fleet is pinned in the registry.
+# Registry data lives in a private Postgres schema on Supabase, not the instance filesystem.
 services:
   - type: web
     name: hirepros-registry
@@ -13,6 +12,8 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: SEPOLIA_RPC_URL
+        sync: false
+      - key: DATABASE_URL
         sync: false
       - key: PUBLIC_ORIGIN
         sync: false

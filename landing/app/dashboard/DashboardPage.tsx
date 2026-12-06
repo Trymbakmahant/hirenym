@@ -24,8 +24,10 @@ import type {
   TaskResult,
 } from '../../../packages/contracts/tasks.js';
 import { api } from './api.js';
+import { score } from '../../../packages/contracts/tasks.js';
 import { MakerMint } from './MakerMint.js';
 import { ParentSetup } from './ParentSetup.js';
+import { AgentReputation } from './AgentReputation.js';
 
 
 interface HealthResponse {
@@ -72,7 +74,7 @@ function formatTime(ms: number): string {
 }
 
 function rankPercent(agent: Listing): number {
-  return Math.round(((agent.accepted + 1) / (agent.accepted + agent.rejected + 2)) * 100);
+  return Math.round(score(agent) * 100);
 }
 
 function ActivityGrid() {
@@ -125,7 +127,8 @@ export function DashboardPage() {
   const [task, setTask] = useState('');
   const [skill, setSkill] = useState('auto');
   const [selected, setSelected] = useState<Route>();
-  const [output, setOutput] = useState<(TaskResult & { id: string })>();
+  const [output, setOutput] = useState<(TaskResult & { id: string; reviewSecret?:string; agentName?:string })>();
+  const reviewParams = useMemo(()=>new URLSearchParams(window.location.hash.slice(1)),[]);
   const [rated, setRated] = useState(false);
   const [requester, setRequester] = useState('');
   const [sourceNote, setSourceNote] = useState('');
@@ -224,7 +227,7 @@ export function DashboardPage() {
         name: route.name,
         endpoint: route.endpoint,
       });
-      setOutput(res);
+      setOutput({...res,agentName:route.name});
       await refresh();
     });
   }
@@ -341,7 +344,7 @@ export function DashboardPage() {
         : 'SEPOLIA';
 
   const routeTotal = selected ? selected.accepted + selected.rejected : 0;
-  const routePercent = selected ? Math.round(((selected.accepted + 1) / (routeTotal + 2)) * 100) : 0;
+  const routePercent = selected ? Math.round(100*(selected.ratingSource && routeTotal ? selected.accepted/routeTotal : (selected.accepted+1)/(routeTotal+2))) : 0;
 
   const tabTitles: Record<typeof tab, string> = {
     overview: 'Overview',
@@ -443,6 +446,7 @@ export function DashboardPage() {
 
         {/* OVERVIEW */}
         <TabsPanel value="overview" className="dash-panel-stack">
+          {!snapshot?.demo && <AgentReputation defaultName={reviewParams.get('agent') || undefined} secret={reviewParams.get('review') || undefined}/>}
           <section className="panel-box">
             <div className="panel-head">
               <h2 className="panel-heading">Agent Performance</h2>
@@ -494,10 +498,10 @@ export function DashboardPage() {
                             {avg ? ` (${Math.round(avg.sum / avg.count)}ms)` : ''}
                           </td>
                           <td data-label="Ratings" className="mono-cell">
-                            {`${agent.accepted} / ${agent.rejected}`}
+                            {agent.ratingSource==='unavailable' ? 'Unavailable' : `${agent.accepted} / ${agent.rejected}${agent.ratingSource ? ' · Sepolia' : ''}`}
                           </td>
                           <td data-label="Rank">
-                            <Meter value={rankPercent(agent)} min={0} max={100}>
+                            {!agent.accepted && !agent.rejected ? (agent.ratingSource==='unavailable' ? '—' : 'Not rated yet') : <Meter value={rankPercent(agent)} min={0} max={100}>
                               <div className="row-actions" style={{ justifyContent: 'space-between' }}>
                                 <MeterLabel className="mono-label">Rank</MeterLabel>
                                 <MeterValue className="mono-label" />
@@ -505,7 +509,7 @@ export function DashboardPage() {
                               <MeterTrack>
                                 <MeterIndicator />
                               </MeterTrack>
-                            </Meter>
+                            </Meter>}
                           </td>
                           <td data-label="Pricing" className="mono-cell">
                             {hc?.quote ?? (agent.payTo ? agent.payTo : 'Free')}
@@ -974,7 +978,7 @@ export function DashboardPage() {
                 <pre className="mono-block">
                   {`${selected.name} · ${selected.skill} · ${selected.accepted}/${routeTotal} accepted\n${selected.endpoint}`}
                 </pre>
-                <Meter value={routePercent} min={0} max={100}>
+                {!routeTotal ? <p>{selected.ratingSource==='unavailable'?'Onchain rating unavailable':'Not rated yet'}</p> : <Meter value={routePercent} min={0} max={100}>
                   <div className="row-actions" style={{ justifyContent: 'space-between' }}>
                     <MeterLabel className="mono-label">Score</MeterLabel>
                     <MeterValue className="mono-label" />
@@ -982,7 +986,7 @@ export function DashboardPage() {
                   <MeterTrack>
                     <MeterIndicator />
                   </MeterTrack>
-                </Meter>
+                </Meter>}
                 <Button data-variant="solid" disabled={busy} onClick={handleApproveAndSend}>
                   Approve &amp; send →
                 </Button>
@@ -1013,7 +1017,8 @@ export function DashboardPage() {
                       {`Share with ${requester}`}
                     </Button>
                   )}
-                  {!rated && (
+                  {!snapshot?.demo && (output.reviewSecret ? <AgentReputation defaultName={output.agentName} secret={output.reviewSecret}/> : <p>Onchain reviews are not enabled for this run.</p>)}
+                  {snapshot?.demo && !rated && (
                     <>
                       <Button
                         data-variant="solid"

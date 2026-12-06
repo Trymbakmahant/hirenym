@@ -396,7 +396,7 @@ const defaults: Record<Skill, string> = {
         const label = document.createElement('label'), radio = document.createElement('input'), detail = document.createElement('small');
         radio.type = 'radio'; radio.name = 'agent-offer'; radio.checked = i === 0;
         const votes = candidate.accepted + candidate.rejected;
-        detail.textContent = `Score ${Math.round(candidate.score * 100)}% · ${votes ? `${candidate.accepted}/${votes} accepted` : 'not yet rated'} · ${candidate.quote}`;
+        detail.textContent = `${candidate.ratingSource === 'unavailable' ? 'Onchain rating unavailable' : votes ? `${candidate.accepted}/${votes} positive${candidate.ratingSource ? ' on Sepolia' : ' (registry)'}` : 'Not rated yet'} · ${candidate.quote}`;
         radio.onchange = () => { route = candidate; destination(candidate); };
         label.append(radio, ` ${i + 1}. ${candidate.name}`, detail);
         q('[data-list]').append(label);
@@ -463,6 +463,7 @@ const defaults: Record<Skill, string> = {
   for (const verdict of ['accept', 'reject'] as const) {
     q(`[data-${verdict}]`).onclick = async () => {
       if (!run || rated || busy) return;
+      if (run.onchainReview) { setErr('Open HirePros in the toolbar → Task activity → Review on Sepolia. Your wallet signs the verdict there.'); return; }
       busy = true; updateActions();
       try {
         await post('rate', { id: run.id, verdict }); rated = true;

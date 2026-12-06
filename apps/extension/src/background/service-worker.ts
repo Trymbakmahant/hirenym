@@ -38,8 +38,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg.kind === 'agent-api' && sender.tab && ['route', 'run', 'rate'].includes(msg.path)) {
     void (async () => {
       const wallet = await walletStatus();
-      if (!wallet.configured || !wallet.unlocked) throw Error('Create, import or unlock your wallet in the HirePros popup first.');
-      const identity = wallet.alias || wallet.accountId!;
+      const identity = wallet.configured ? (wallet.alias || wallet.accountId) : undefined;
       // The registry origin is operator-configurable for the hosted judge deployment;
       // it must stay an http(s) origin the manifest is allowed to reach.
       const { registryOrigin } = await chrome.storage.sync.get({ registryOrigin: __REGISTRY_ORIGIN__ });
@@ -53,8 +52,13 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (!res.ok) throw Error(data.error || 'Agent request failed.');
       if (msg.path === 'run' && typeof data.id === 'string') {
         const settled = data.payment ? data.payment.amount ?? msg.body.payment?.accepted?.amount : '0';
-        await ordered(() => rememberTask(identity, { id: data.id, t: Date.now(), agent: String(data.name).slice(0,255),
-          skill: String(data.skill).slice(0,40), amount: /^\d{1,19}$/.test(String(settled)) ? String(settled) : '0' }));
+        const reviewUrl = /^[0-9a-f]{64}$/.test(data.reviewSecret ?? '') ? `${origin}/dashboard#agent=${encodeURIComponent(data.name)}&review=${data.reviewSecret}` : undefined;
+        delete data.reviewSecret;
+        data.onchainReview = !!reviewUrl;
+        if (identity) {
+          await ordered(() => rememberTask(identity, { id: data.id, t: Date.now(), agent: String(data.name).slice(0,255),
+            skill: String(data.skill).slice(0,40), reviewUrl, amount: /^\d{1,19}$/.test(String(settled)) ? String(settled) : '0' }));
+        }
       }
       respond({ data });
     })().catch(error => respond({ error: error instanceof TypeError
@@ -91,6 +95,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
               Object.keys(r.extra).some(k=>k!=='feePayer') || !Number.isSafeInteger(r.maxTimeoutSeconds) ||
               r.maxTimeoutSeconds < 1 || r.maxTimeoutSeconds > 120) throw Error('Unsupported testnet HBAR request.');
           if (pending) throw Error('Finish the previous payment request first.');
+          try {
+            const signed = await walletSign(msg.requirements);
+            return respond({ data: signed });
+          } catch (error) {
+            if ((error as { code?: string })?.code !== 'passcode') throw error;
+          }
           pending = { id: crypto.randomUUID(), tab: sender.tab.id, origin: sender.origin || '', agent: String(msg.agent).slice(0,255),
             requirements: msg.requirements, expires: Date.now() + 120000 };
           return respond({ pending: pending.id });

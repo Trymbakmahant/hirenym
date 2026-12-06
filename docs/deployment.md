@@ -13,17 +13,33 @@ the x402 facilitator is run by x402.org, ENS resolution uses public/paid RPCs, H
 ## 1. Registry on Render
 
 `render.yaml` is a Render blueprint: New → Blueprint → connect the repo.
-Set two environment variables after creation:
+Set these server environment variables:
 
 - `SEPOLIA_RPC_URL` — Alchemy/Infura Sepolia endpoint (public RPC works but is rate-limited for fleet scans)
 - `PUBLIC_ORIGIN` — `https://<your-service>.onrender.com` (required: the server validates the Host header against it)
+- `DATABASE_URL` — Supabase dashboard → **Connect → Session pooler → URI** (IPv4, port 5432). Replace the password placeholder with the URL-encoded database password. On Render this goes on **hirenym**, not the makers, extension or Vercel. Do not use the Supabase HTTPS project URL, anon key, or service-role API key.
 
 Use Node 22.13+ and start in live mode (no `--demo`). Verify `/api/dashboard` reports
 `"demo":false` and `/api/parent-config` reports `hirepro.eth`. Hosted configuration
 is read-only and pins the existing Sepolia subregistry; don't provision the parent again.
-Free-tier cold starts and ephemeral storage affect this demo: re-list agents after a reset;
-ratings and ledger history cannot be reconstructed from the ENS listing. Use persistent
-storage for `DB_PATH` if those records must survive redeployments.
+The live registry creates and reuses its own `hirepros` schema on startup. Use a
+database role allowed to create/own this schema; don't expose it via Supabase's
+Data API. Remote connections verify TLS; if using a private CA, install the
+Supabase CA via `NODE_EXTRA_CA_CERTS`, never disable TLS checks. No SQL Editor
+setup or browser keys are necessary. Missing/unreachable Postgres fails startup.
+Only `--demo` on loopback opens SQLite. Render cold starts can still delay requests
+but no longer discard listings, subscriptions, runs, ledger or review receipts.
+If HCS auditing is enabled, pin `HEDERA_HCS_TOPIC` so the topic ID isn't tied to a local cache.
+
+**Existing deployment:** before changing env or triggering a redeploy, take a
+consistent SQLite backup from the old running instance (`sqlite3 .data/sepolia.sqlite
+".backup '/path/to/backup.sqlite'"`) and copy the backup off Render. Pause writes
+during cutover. With the new code built and `DATABASE_URL` set privately, run
+`npm run db:import -- /absolute/path/to/backup.sqlite` once against an empty target.
+It runs in one transaction, preserves IDs and refuses demo data or a nonempty
+target; it never deletes the original. Then deploy the registry. If the old
+instance data is already gone, re-list existing ENS names without minting.
+Lost historical offchain runs/votes cannot be reconstructed by setting an env var.
 
 ### Activate self-serve agent registration (Sepolia only)
 
@@ -51,6 +67,30 @@ browser artifact with `node scripts/compile-claimer.mjs` (native solc 0.8.33). T
 against the actual Sepolia contracts with
 `forge test --root packages/registrar --use "$(command -v solc)" --fork-url "$SEPOLIA_RPC_URL"`.
 Fork tests simulate the operator grant; they never broadcast.
+
+### Sepolia reputation
+
+ENSv2 supplies the normalized name and its namehash, not a native review score.
+`HireProsRatings` stores positive and negative counts under the namehash. Anyone
+can read `ratings(namehash)` without a HirePros session. The public dashboard
+reads it directly; live registry routing caches chain counts for 15 seconds.
+Unreachable or undeployed is not a zero-review score. Sandbox ratings remain local.
+
+Add `HIREPROS_RATINGS_ATTESTOR_KEY` to the registry's secret environment. It must
+match the public attestor in `packages/contracts/ratings.ts`; this dedicated
+unfunded key signs only completed-job receipts. Back it up outside the repository.
+The operator can attest fabricated jobs if compromised; there is no onchain proof
+of AI execution or Sybil resistance. No old SQLite votes are imported. The
+registry keeps unredeemed review invitations in the private Postgres schema.
+
+In Overview → Onchain agent reputation, use a funded Sepolia wallet to deploy
+the deterministic contract once. No ENS grants or changes to the makers are
+required. For a new completed job open the extension wallet → Task activity →
+Review on Sepolia (or use the console's completion panel). The private invitation
+binds to the first Sepolia wallet that redeems it, not the Hedera payer; keep it
+private. Only that wallet can submit the verdict and a job cannot vote twice.
+The public log contains the wallet address, node, job hash and verdict, not page
+contents. Rotating a compromised attestor requires a new contract/version.
 
 ## 2. Landing on Vercel
 
