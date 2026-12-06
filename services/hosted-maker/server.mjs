@@ -8,8 +8,9 @@ import {
   HTTPFacilitatorClient,
 } from '@x402/core/http';
 import { ExactHederaScheme } from '@x402/hedera/exact/server';
+import { formResult } from './form.mjs';
 
-const skills = ['research', 'notes', 'thumbnail'];
+const skills = ['research', 'notes', 'thumbnail', 'form'];
 const ratios = new Map([['16:9', [768, 432]], ['9:16', [432, 768]], ['1:1', [640, 640]]]);
 const network = 'hedera:testnet', asset = '0.0.0';
 const facilitatorUrl = 'https://x402.org/facilitator';
@@ -136,6 +137,13 @@ export function maker(variant, name, host) {
       const { task, skill, page, image, maker: requested } = input;
       if (!skills.includes(skill) || (quote && requested !== name) || (skill === 'thumbnail' && (image?.hasReference || image?.reference))) return reply(quote ? 204 : 422,{error:'Unsupported task.'});
       if (typeof task !== 'string' || !task.trim() || task.length > 4000) return reply(400,{error:'Invalid task.'});
+      if (quote && skill === 'form' && (!Number.isInteger(input.fieldCount) || input.fieldCount < 1 || input.fieldCount > 12)) {
+        return reply(204,{error:'Open a page with editable fields.'});
+      }
+      const execute = () => skill === 'form' ? formResult(task, page, input.sourceText, variant === 'beta')
+        : skill === 'thumbnail' ? thumbnail(task,image,variant === 'beta').then(image => ({
+          result:'Template thumbnail generated locally.',fills:[],image
+        })) : {result:textResult(skill,page,task,variant === 'beta'),fills:[]};
 
       if (paid) {
         // Every contact is an exact-price x402 challenge. The same challenge prices
@@ -153,8 +161,7 @@ export function maker(variant, name, host) {
           settledJobs.set(key, (async () => {
             const payload = decodePayment(signature);
             await verifyPayment(payload, endpoint, payTo, amount);
-            const output = skill !== 'thumbnail' ? {result:textResult(skill,page,task,variant === 'beta'),fills:[]}
-              : {result:'Template thumbnail generated locally.',fills:[],image:await thumbnail(task,image,variant === 'beta')};
+            const output = await execute();
             const settlement = await settlePayment(payload, endpoint, payTo, amount);
             return { output, settlement };
           })());
@@ -169,10 +176,10 @@ export function maker(variant, name, host) {
       }
 
       if (quote) { res.setHeader('HirePros-Price','0'); return reply(200,{amount:'0'}); }
-      if (skill !== 'thumbnail') return reply(200,{result:textResult(skill,page,task,variant === 'beta'),fills:[]});
+      if (skill !== 'thumbnail') return reply(200,await execute());
       if (rendering) return reply(429,{error:'Renderer busy.'});
       rendering = true;
-      try { return reply(200,{result:'Template thumbnail generated locally.',fills:[],image:await thumbnail(task,image,variant === 'beta')}); }
+      try { return reply(200,await execute()); }
       finally { rendering = false; }
     } catch { return reply(400,{error:'Invalid task input.'}); }
   });

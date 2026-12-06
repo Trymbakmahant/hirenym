@@ -40,7 +40,7 @@ development only — do not run the demo unconfigured.
 4. Copy each service's actual public URL. Visit `/health` and check `name`,
    `skills` and `paid: true`. In the maker dashboard register that exact ENS
    identity with its own service URL, task path `/task`, the skills `research`,
-   `notes` and `thumbnail`, and the payout account.
+   `notes`, `thumbnail` and `form`, and the payout account.
 5. Open both health pages before a demo: a sleeping free instance can miss the
    registry's four-second quote deadline. In the extension, request Page Notes
    on an article. Both makers should bid an HBAR price; the buyer approves the
@@ -50,5 +50,20 @@ Notes extracts supplied sentences; research reports page excerpts or, when the
 extension shares only metadata, the description and headings. It does not search
 the web. Thumbnails are locally rendered PNG designs; reference-image edits are
 not supported and do not get a bid.
+
+Form filling drafts template titles and descriptions from the task, or copies
+explicitly labelled values from the task or an attached document into matching
+fields. For example, `Name: Ada; Category: Education` fills fields with those
+labels; dropdown labels are mapped to their actual option values. Unknown fields,
+conflicting values and facts that exceed a character limit are left unchanged.
+Results contain only detected field IDs and plain text values. Users review them
+before clicking **Apply to page**; no form is submitted automatically. Form quotes
+require `fieldCount` between 1 and 12. Execution requires `page.fields` and accepts
+optional `sourceText` up to 12,000 characters.
+
+After deploying, add `form` to each maker's existing ENS `hirepros.skills` (or
+legacy `hirenym.skills`) list using **Update records for a name you own** in the
+dashboard. Preserve its other capabilities, task path, payout and pricing. The
+backend health response alone does not change the ENS capability list.
 
 Local check from this directory: `npm ci && npm test`.
