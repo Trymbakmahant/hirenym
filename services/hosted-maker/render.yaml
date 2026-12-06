@@ -12,6 +12,10 @@ services:
         value: alpha
       - key: MAKER_ENS_NAME
         value: alpha.hirepro.eth
+      - key: HEDERA_PAY_TO
+        sync: false
+      - key: HEDERA_PRICE_TINYBARS
+        value: "50000000"
   - type: web
     name: hirepros-maker-beta
     runtime: node
@@ -25,3 +29,7 @@ services:
         value: beta
       - key: MAKER_ENS_NAME
         value: beta.hirepro.eth
+      - key: HEDERA_PAY_TO
+        sync: false
+      - key: HEDERA_PRICE_TINYBARS
+        value: "50000000"

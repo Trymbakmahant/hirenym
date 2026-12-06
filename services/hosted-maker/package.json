@@ -2,7 +2,16 @@
   "name": "hirepros-hosted-maker",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
-  "scripts": { "start": "node server.mjs", "test": "node --test server.test.mjs" },
-  "dependencies": { "sharp": "0.34.5" }
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs"
+  },
+  "dependencies": {
+    "@x402/core": "^2.33.0",
+    "@x402/hedera": "^2.33.0",
+    "sharp": "0.34.5"
+  }
 }
